@@ -1,48 +1,495 @@
-/* Terminal look, after the re-psn desktop app (palette and shapes only). Loaded after calm.css: it replaces type, corners, frames and the
-   Dark and Light palettes; PaperColor themes keep their own colours. Monospace everywhere, square corners, double-line frames, one soft
-   green accent, spaced uppercase page titles with a four-step colour bar, active menu item inverted with a "> " marker. */
-:root{--sans:var(--mono);--font:var(--mono);--r-card:0;--r-ctl:0}
-:root[data-theme=dark]{
-  --bg:#1b1d1e;--surface:#222323;--surface-2:#2f302a;--line:#49483e;--line-strong:#75715e;
-  --text:#cfcfc2;--strong:#f8f8f2;--muted:#8f908a;--accent:#f08cb0;--accent-soft:#3a2630;
-  --pink:#f08cb0;--magenta:#f08cb0;--purple:#ae81ff;--cyan:#66d9ef;--green:#a6e22e;--yellow:#e6db74;--orange:#fd971f;--red:#f92672;
-  --on-primary:#1b1d1e;--control-border:#75715e;--shadow:#000000aa}
-:root[data-theme=light]{
-  --bg:#fdfbfa;--surface:#f4f0ee;--surface-2:#e9e3e0;--line:#c9c1bd;--line-strong:#8a7f80;
-  --text:#3b3d40;--strong:#16181a;--muted:#6b6468;--accent:#b8336f;--accent-soft:#f6dfe9;
-  --pink:#b8336f;--magenta:#b8336f;--purple:#6f42c1;--cyan:#00718c;--green:#3b7d00;--yellow:#8a6d00;--orange:#a85a00;--red:#c0224c;
-  --on-primary:#ffffff;--control-border:#8a7f80;--shadow:#16181a22}
+/* agentVIEW's one stylesheet (ui/vendor/xterm.css loads before it). Read top to bottom it is one cascade, in the order the
+   look grew: base layout, settings panels, the console structure, the shared spacing and card rules, then the Terminal look with
+   the four palettes, the Live page, the Board and the per-page lines. Binding rules: theme tokens only, sentence case except the
+   sidebar group headers, one frame level (no bordered box inside another; tests/overlap-e2e.js checks it), 4 px spacing. */
+*{box-sizing:border-box}
+body{margin:0;font:14px var(--mono);display:flex;min-height:100vh}
+button,input,textarea,select{font:inherit}
+button,a,input,select,textarea{outline-offset:3px}
+button,a{touch-action:manipulation}
+.rail{flex-shrink:0;display:flex;flex-direction:column;position:fixed}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;margin:0 10px 32px}
+.nav-label{font:10px monospace}
+.nav-item{display:flex;width:100%;align-items:center;margin:3px 0;background:transparent;text-align:left;white-space:nowrap}
+.nav-item>span:first-child{font-size:1.125rem}
+.outward{margin-left:auto}
+main{flex:1;min-width:0}
+.topbar{font-size:0.75rem;color:var(--muted)}
+.topbar strong{color:var(--text);font-weight:400}
+.slash{padding:0 14px;color:var(--muted)}
+.amber{color:var(--orange);background:var(--surface-2)}
+.muted{font-size:0.75rem}
+.filters{display:flex;gap:6px;margin:8px 15px 12px}
+.filters select{min-width:0;font-size:0.75rem;background:var(--surface);color:var(--text);border:1px solid var(--line);padding:6px}
+.notice{font-size:0.75rem;min-height:14px;color:var(--accent);padding:0 20px}
+.notice:empty{padding:0}
+h3{margin:0 0 9px}
+footer{padding:20px 0;color:var(--muted);font-size:0.75rem;display:flex;gap:9px}
+@media(max-width:800px){.brand>span:last-child,.nav-label,.nav-item{display:none}.brand{margin:0 5px}}
+.usage-panel{overflow:auto}
+.usage-panel>p{color:var(--muted);font-size:0.75rem}
+.usage-panel button{background:var(--surface-2);border:1px solid var(--line-strong);color:var(--accent);padding:8px}
+.usage-providers{margin:20px 0}
+.usage-card{padding:20px}
+.usage-card h3{color:var(--pink)}
+.usage-card strong{font-size:1.4375rem;font-weight:500}
+.usage-card p,.usage-card small{font-size:0.75rem;color:var(--muted)}
+.usage-panel table{border-collapse:collapse;width:100%;font-size:0.75rem;line-height:1.6}
+.usage-panel th{text-align:left;font-weight:500}
+.usage-panel th,.usage-panel td{padding:12px 8px;border-bottom:1px solid var(--line)}
+.usage-panel td{color:var(--muted)}
+.usage-panel td:first-child{color:var(--text);max-width:350px}
+.filters{flex-wrap:wrap}
+.filters select{width:calc(50% - 3px)}
+.brand-symbol{width:32px;height:32px;flex-shrink:0}
+.brand{letter-spacing:-.7px;font-size:1.3125rem}
+@media(max-width:800px){.rail .nav-item{display:flex;justify-content:center;font-size:0;padding:12px 0}.rail .nav-item>span:first-child{font-size:1.25rem}.rail .nav-count,.rail .outward{display:none}.rail .brand>span:last-child{display:none}.rail .brand{margin-bottom:30px}}
+.live-panel>p{color:var(--muted);line-height:1.6}
+.live-panel button{padding:10px 14px;background:var(--surface-2);color:var(--accent);border:1px solid var(--line-strong);cursor:pointer}
+.live-create{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:20px 0}
+.live-create label{display:flex;flex-direction:column;gap:8px;flex:1;min-width:180px}
+.live-create input{padding:10px;background:var(--bg);border:1px solid var(--line);color:var(--text);width:100%}
+.live-layout{display:grid;grid-template-columns:230px minmax(0,1fr)}
+.live-session{display:block;width:100%;text-align:left;margin:8px 0;overflow-wrap:anywhere}
+.live-session[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
+.live-session small{display:block;color:var(--muted);margin-top:6px}
+.live-terminal-panel{min-width:0}
+.live-terminal-panel h3{margin-top:0}
+#live-identity{overflow-wrap:anywhere}
+#live-state[data-state=running]{color:var(--green)}
+#live-state[data-state=exited],#live-state[data-state=interrupted]{color:var(--accent-2,var(--muted))}
+#live-notice{color:var(--accent);min-height:24px}
+#live-terminal{background:var(--bg);border:1px solid var(--line);padding:8px;overflow:hidden}
+.terminal-instance{height:100%;width:100%}
+.live-terminal-panel>.muted{line-height:1.6}
+@media(max-width:1000px){.live-layout{grid-template-columns:1fr}}
+#live-setup{margin:16px 0}
+#live-setup summary{cursor:pointer;color:var(--accent);margin-bottom:14px}
+#live-terminal{height:clamp(200px,50vh,500px)}
+#live-project{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:8px 0}
+.live-recipe{margin:8px 0 12px;font-size:0.75rem;color:var(--muted)}
+.live-recipe summary{cursor:pointer}
+.live-recipe[open] p{line-height:1.5}
+@media(max-width:1000px){.live-layout>aside>p{display:none}#live-roster{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}.live-session{flex:0 0 auto;max-width:220px;margin:0}.live-panel>p{font-size:0.75rem;line-height:1.4}.live-terminal-panel h3{margin-bottom:6px}}
+#live-terminal{scroll-margin-top:60px}
+#live-provider,#live-filter{background:var(--surface-2);color:var(--text);border:1px solid var(--line-strong);border-radius:6px;padding:8px;margin:8px 10px 8px 0}
+#live-filter{max-width:100%}
+#live-quick{margin:12px 0;color:var(--accent);font-size:0.75rem}
+#live-quick summary{cursor:pointer}
+.quick-buttons,.quick-custom{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.quick-custom input{flex:1;min-width:180px;background:var(--bg);border:1px solid var(--line-strong);padding:9px;color:var(--text)}
+/* Usage page tables and toolbar. */
+.usage-toolbar{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin:20px 0}
+.usage-toolbar label{display:flex;flex-direction:column;gap:8px;color:var(--muted);font-size:0.75rem}
+.usage-toolbar select{padding:9px 12px;background:var(--surface-2);color:var(--text);border:1px solid var(--line-strong)}
+.usage-scroll{max-width:100%;overflow:auto;margin:16px 0 24px}
+.usage-scroll table{min-width:780px;margin:0}
+.usage-scroll th,.usage-scroll td{vertical-align:top}
+.usage-scroll td small{display:block;color:var(--muted);font-size:0.75rem;line-height:1.65;overflow-wrap:anywhere}
+.usage-scroll td:first-child{min-width:240px;max-width:330px}
+.usage-panel>p{line-height:1.65}
+#usage-notice{color:var(--accent);font-size:0.75rem}
+.usage-card small{line-height:1.6}
+.usage-panel .usage-providers{margin:22px 0}
+@media(max-width:800px){.usage-toolbar{gap:10px}.usage-toolbar label{flex:1;min-width:140px}.usage-toolbar select{width:100%}.usage-panel .usage-providers{grid-template-columns:1fr}.usage-scroll table{min-width:740px}}
+.usage-breakdown{display:grid;grid-template-columns:1fr auto;gap:8px;margin:18px 0 0;font-size:0.75rem}
+.usage-breakdown dt{color:var(--muted)}
+.usage-breakdown dd{margin:0;font-variant-numeric:tabular-nums}
+.nav-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nav-count{flex-shrink:0}
+/* Settings panels. Base tokens every theme shares; the soft orange values come from Cyberdream (scottmckendry/cyberdream.nvim,
+   eafadf5712e447bb813f8f7eab8012d1391fdba2; MIT attribution: assets/cyberdream-LICENSE.txt). */
+:root{color-scheme:dark;--orange-soft:#3b3020}
+:root[data-theme=light],:root[data-theme=papercolor-light]{--orange-soft:#fff0df}
+[hidden]{display:none!important}
+#preferences-notice:empty{display:none}
+#preferences-notice{padding:12px;border:1px solid var(--orange);color:var(--text);background:var(--orange-soft);font-size:0.75rem}
+.settings-panel>.panel-title{padding:0 0 16px}
+.settings-panel fieldset{min-width:0}
+.settings-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.settings-panel label{display:flex;flex-direction:column;gap:9px;color:var(--muted);font-size:0.75rem}
+.settings-panel input:not([type=checkbox]),.settings-panel select,.settings-panel textarea{width:100%;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:6px;padding:10px}
+.settings-panel .check-label{flex-direction:row;align-items:center;gap:10px;padding-top:24px}
+.settings-panel input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;flex-shrink:0}
+.settings-panel button{background:var(--surface-2);color:var(--accent);border:1px solid var(--line-strong);padding:9px 13px}
+.settings-panel button:disabled{cursor:default;opacity:.45}
+.settings-save{position:sticky;bottom:0;padding:15px 0;background:var(--surface);border-top:1px solid var(--line);z-index:3}
+#settings-notice{color:var(--accent);min-height:22px}
+.settings-preset{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;border-bottom:1px solid var(--line);padding:16px 0}
+.settings-preset>div{display:flex;flex-direction:column;gap:10px}
+.settings-preset textarea{resize:vertical;min-height:72px;line-height:1.5}
+.settings-preset-controls{justify-content:flex-start}
+.settings-preset-controls button{min-width:38px}
+.settings-about{margin:25px 0 0}
+.settings-about summary{cursor:pointer;color:var(--accent);padding:12px 0}
+.settings-about dl{display:grid;grid-template-columns:170px minmax(0,1fr);gap:12px;font-size:0.75rem}
+.settings-about dt{color:var(--muted)}
+.settings-about dd{margin:0;overflow-wrap:anywhere}
+.settings-about pre{white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:8px 0;font-size:0.75rem}
+.settings-about #settings-export-status{overflow-wrap:anywhere}
+:root[data-density=compact] .nav-item{padding-top:9px;padding-bottom:9px}
+:root[data-density=compact] .settings-panel fieldset{padding:14px;margin:16px 0}
+:root[data-density=compact] .usage-card{padding:14px}
+:root[data-density=compact] .settings-grid{gap:14px}
+:root[data-density=compact] .settings-preset{padding:10px 0}
+@media(max-width:1000px){.settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-panel .check-label{padding-top:8px}.settings-about dl{grid-template-columns:130px minmax(0,1fr)}}
+@media(max-width:650px){.settings-grid{grid-template-columns:1fr}.settings-preset{grid-template-columns:1fr}.settings-preset-controls{flex-direction:row!important;flex-wrap:wrap}.settings-about dl{grid-template-columns:1fr;gap:6px}.settings-about dd{margin-bottom:12px}.settings-save{gap:8px}.settings-panel>.panel-title{gap:12px;flex-wrap:wrap}}
+#live label:has(>select){display:inline-flex;align-items:center;gap:10px}
+.inline-form label{display:flex;align-items:center;gap:8px}
+/* Collapsible sidebar: icons only */
+.rail-toggle{align-self:flex-end;background:transparent;border:1px solid var(--line);color:var(--muted);padding:2px 8px;margin:10px 0 0;font-family:var(--mono)}
+.rail,main{transition:width .15s,margin-left .15s}
+body[data-rail=collapsed] .rail{width:62px;padding:24px 8px}
+body[data-rail=collapsed] main{margin-left:62px}
+body[data-rail=collapsed] .brand>span:last-child,body[data-rail=collapsed] .nav-label,body[data-rail=collapsed] .nav-text,body[data-rail=collapsed] .nav-count,body[data-rail=collapsed] .outward{display:none}
+body[data-rail=collapsed] .brand{margin:0 5px 24px}
+body[data-rail=collapsed] .nav-item{justify-content:center;padding:12px 0}
+body[data-rail=collapsed] .rail-toggle{align-self:center}
+.overview-panel .ov-scroll{overflow:auto;margin-top:8px}
+.overview-panel table{border-collapse:collapse;width:100%;font-size:0.75rem}
+.overview-panel th,.overview-panel td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.overview-panel th{font-family:var(--mono);font-size:0.75rem;color:var(--muted);font-weight:500}
+.overview-panel .ov-name{font-weight:600}
+.overview-panel .ov-run{color:var(--green)}
+.overview-panel .ov-stop{color:var(--muted)}
+#ov-body td:nth-child(5){font-family:var(--mono);font-size:0.75rem;white-space:nowrap}
+.overview-panel .inline-form label{flex-direction:column;align-items:flex-start;gap:4px}
+.nav-label{margin:22px 10px 8px}
+:root[data-theme=dark] button:not(:disabled):hover{box-shadow:none}
+.live-banner{margin:8px 0;padding:8px 12px;border:1px solid var(--line-strong);background:var(--surface-2);font-size:0.75rem}
+.live-banner[data-bad=true]{border-color:var(--red);color:var(--text)}
+.live-banner[hidden]{display:none}
+.ov-attention{margin:8px 0;font-size:0.75rem}
+.ov-attention[hidden]{display:none}
+/* PaperColor (after the vim colour scheme by NLKNguyen): one light and one dark variant, selectable in Settings */
+:root[data-theme=papercolor-light]{color-scheme:light;--bg:#eeeeee;--surface:#e4e4e4;--surface-2:#d7d7d7;--line:#bcbcbc;--line-strong:#878787;--text:#444444;--muted:#666666;--accent:#005f87;--pink:#af005f;--purple:#8700af;--cyan:#005f87;--green:#008700;--yellow:#7a6100;--orange:#c25400;--red:#af0000;--magenta:#af005f;--accent-soft:#cfe3ec;--shadow:#00000018;--on-primary:#ffffff}
+:root[data-theme=papercolor-dark]{color-scheme:dark;--bg:#1c1c1c;--surface:#262626;--surface-2:#303030;--line:#444444;--line-strong:#585858;--text:#d0d0d0;--muted:#9a9a9a;--accent:#5fafd7;--pink:#ff5faf;--purple:#af87d7;--cyan:#5fd7d7;--green:#afd700;--yellow:#d7af5f;--orange:#ff8700;--red:#ff5f5f;--magenta:#ff5faf;--accent-soft:#1f3a47;--shadow:#00000066;--on-primary:#1c1c1c}
+/* Match the README banner by default: "agent" in off-white, "VIEW" in the same soft pink */
+:root[data-theme=dark] .brand{color:#f8f8f2}
+:root[data-theme=dark] .brand-light{color:var(--pink);font-weight:700}
+/* Structure: page header, metric tiles and cards (console layout) */
+.page-head{display:flex;justify-content:space-between}
+.page-head p{line-height:1.55}
+.chip{display:inline-block}
+.mono{font-family:var(--mono)}
+.chip:empty{display:none}
+.stat-row{display:grid}
+.stat{display:flex;flex-direction:column;gap:6px;min-width:0}
+.stat:last-child{border-right:0}
+.stat-value{overflow-wrap:anywhere}
+.stat-sub{font-size:0.75rem}
+.two-col{display:grid;gap:16px;align-items:start}
+.card{min-width:0}
+.card-head{display:flex;justify-content:space-between;align-items:baseline}
+.card-head p{margin:0}
+.card+.card,.card .card-head+.inline-form{margin-top:0}
+.card .card-head:not(:first-child){margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.overview-panel .filters{margin-bottom:10px}
+.ov-attention p{margin:6px 0;font-size:0.75rem;line-height:1.5}
+.ov-attention{border:0;padding:0}
+/* Same console structure on every page: heading row with a rule, then card-like panels */
+.panel-title{display:flex;justify-content:space-between}
+.usage-panel .panel-title+*,.live-panel .panel-title+*{margin-top:0}
+.settings-panel fieldset{padding:16px 18px;margin:0 0 16px}
+.settings-panel legend{padding:0 6px}
+/* Notes library */
+.notes-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.notes-list h4{font-size:0.75rem;color:var(--muted);margin:12px 0 4px}
+.notes-group{display:flex;flex-direction:column;gap:2px}
+.notes-item{text-align:left;border:0;background:transparent;color:var(--text);padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes-item:hover,.notes-item[data-active=true]{background:var(--surface-2)}
+.notes-editor>*+*{margin-top:12px}
+.grow{flex:1 1 auto}
+.notes-editor .inline-form label{display:flex;flex-direction:column;gap:4px;font-size:0.75rem;color:var(--muted)}
+.md-toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.md-toolbar button{padding:4px 10px;font-size:0.75rem}
+.md-panes{display:grid;grid-template-columns:1fr 1fr;gap:12px;min-height:380px}
+.md-panes[data-view=edit]{grid-template-columns:1fr}
+.md-panes[data-view=edit] #note-preview{display:none}
+.md-panes[data-view=preview]{grid-template-columns:1fr}
+.md-panes[data-view=preview] #note-body{display:none}
+#note-body{min-height:380px;resize:vertical;font-size:0.8125rem;line-height:1.55;width:100%}
+#note-preview{border:0;border-left:1px solid var(--line);padding:0 16px;overflow:auto;max-height:70vh}
+#bundle-box .inline-form{margin-top:10px}
+@media(max-width:1000px){.notes-layout,.md-panes{grid-template-columns:1fr}}
+/* Usage and Sessions: card tables, section headings and setup block in the console style */
+.usage-panel h3{font-size:0.8125rem;font-weight:600;margin:22px 0 6px}
+.usage-scroll{border:1px solid var(--line);background:var(--surface)}
+.usage-toolbar{margin-bottom:14px}
+.usage-providers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0}
+.usage-providers:empty{display:none}
+.usage-providers>*{border-right:1px solid var(--line);padding:14px 16px}
+.usage-providers>*:last-child{border-right:0}
+.live-panel #live-setup{padding:12px 16px}
+#live-setup label[for=live-provider]{margin-right:12px}
+#live-setup #live-probe{margin-left:6px}
+/* Floating sidebar, tiles, pill tabs, bar lists */
+.rail{inset:14px auto 14px 14px;width:222px}
+main{margin-left:250px}
+@media(max-width:1200px){.rail{width:190px}main{margin-left:218px}}
+@media(max-width:800px){.rail{width:62px}main{margin-left:88px}}
+.stat-row{border:0;background:none;overflow:visible}
+.stat:has(.stat-value[data-bad=true]){background:color-mix(in srgb,var(--yellow) 10%,var(--surface));border-color:color-mix(in srgb,var(--yellow) 40%,var(--line))!important}
+.stat-head{display:flex;align-items:center;gap:10px}
+.stat-icon{display:inline-grid;place-items:center;width:28px;height:28px;background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--orange);font-size:0.8125rem;flex:none}
+.spark{width:100%;height:26px;display:block}
+.spark polyline{stroke:var(--orange);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.bars{display:grid;gap:10px;margin:2px 0 6px}
+.bar-row{display:grid;grid-template-columns:minmax(0,1fr) 70px 26px;align-items:center;gap:8px;font-size:0.75rem}
+.bar-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-track{height:7px;background:var(--surface-2);overflow:hidden}
+.bar-fill{display:block;height:100%;background:var(--muted)}
+.bar-row[data-kind=running] .bar-fill{background:var(--green)}
+.bar-row[data-kind=quiet] .bar-fill{background:#e6db74}
+.bar-row[data-kind=error] .bar-fill{background:#f08cb0}
+.bar-row strong{text-align:right;font-family:var(--mono)}
+.pill-tabs{display:flex;gap:4px;flex-wrap:wrap;padding:4px;margin:0 0 16px;border:1px solid var(--line);background:var(--surface);width:fit-content;max-width:100%}
+.pill-tabs button{border:0;background:none;padding:7px 16px;color:var(--muted);cursor:pointer}
+.pill-tabs button[aria-selected=true]{background:var(--surface-2);color:var(--text)}
+@media(max-width:1100px){.stat:nth-child(2){border-right:1px solid var(--line)!important}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)!important}}
+.live-layout>*,#live-terminal-panel{min-width:0}
+#live-project{max-width:100%;display:block}
+.topbar{height:58px}
+/* Rename box: same look as the other inputs (it sat in an inline form and kept the browser default border) */
+#live-rename-form{gap:10px}
+#live-rename{outline:0}
+#live-rename:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+/* Polish: readable disabled buttons, one control size, visible focus, empty terminal, roster dots */
+:focus-visible{outline:2px solid var(--accent,#66d9ef);outline-offset:2px}
+#live-terminal:not(:has(.xterm)){height:180px;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px}
+#live-terminal:not(:has(.xterm))::before{content:"No session running. Select a project on the left, then press Start new session.";color:var(--muted);font-size:0.8125rem;max-width:44ch;line-height:1.6}
+#live-hint{margin:8px 0 0;font-size:0.75rem}
+#live-hint:empty{display:none}
+.live-session .dot{display:inline-block;width:9px;height:9px;background:var(--muted);margin-right:8px;vertical-align:middle}
+.live-session .dot.running{background:var(--green)}
+.live-session .dot.exited,.live-session .dot.failed,.live-session .dot.error{background:var(--red,#f92672)}
+.live-session .chip{display:inline-block;border:1px solid var(--line-strong,var(--line));font-size:0.75rem;line-height:16px}
+dialog.card::backdrop{background:rgba(0,0,0,.55)}
+.board-card{margin-bottom:6px;overflow-wrap:anywhere}
+.board-card.stale{border-top-color:var(--yellow)}
+.board-card small{display:block}
+/* UI review fixes: skip link, accessible hiding, plain lists, contrast tokens, control borders, label alignment, line length, motion and forced colors */
+.skip-link{position:absolute;left:8px;top:-60px;z-index:100;padding:8px 12px;border:2px solid var(--accent)}
+.skip-link:focus{top:8px}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.plain-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:0}
+.plain-list .board-card{margin:0;padding:8px 0}
+.plain-list small{display:block;margin-top:4px}
+main:focus{outline:none}
+:root{--control-border:#7c8798}
+input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{border-color:var(--control-border)}
+.card-head{flex-wrap:wrap}
+.card-head p{max-width:75ch}
+.settings-panel p,.page-head p{max-width:75ch}
+.board-card.stale small:last-child{font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media (forced-colors:active){.board-card.stale,.live-session[aria-pressed=true]{outline:2px solid Highlight}.skip-link:focus{outline:2px solid Highlight}}
+button,select,summary,label,[role=tab]{touch-action:manipulation}
+dialog.card{overscroll-behavior:contain}
+/* Consistency: card heads with a long description stack it under the title; tables share one header style; checkbox groups wrap evenly */
+#new-note .card-head{flex-direction:row;align-items:center}
+#new-note .card-head h3{margin:0}
+.hook-events{display:flex;flex-wrap:wrap;gap:10px 22px;margin:10px 0}
+.hook-events .check-label{padding:0;margin:0;width:auto}
+#hook-box .inline-form+.inline-form{margin-top:10px}
+/* Overview: less crowded. Cards and notes get room; the new-features note is one slim line. */
+.overview-panel>.card,.overview-panel>.notice-slim{margin-bottom:16px}
+.notice-slim{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 14px;font-size:.8125rem}
+.notice-slim button{padding:4px 10px}
+#away-card .inline-form{margin-bottom:6px}
+#away-card details{margin-top:10px}
+#away-card .plain-list{margin-top:10px}
+#away-card .card-head{margin-bottom:10px}
+.overview-panel .page-head p,.overview-panel>header p{max-width:70ch}
+.overview-panel details>summary{cursor:pointer;padding:4px 0}
+/* Checkboxes: quiet outline. Grey border; a plain check mark in the text colour when checked; no fill or glow. */
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-width:18px;min-height:18px;margin:0;border:1.5px solid var(--control-border);background:transparent;display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;box-shadow:none}
+input[type=checkbox]::before{content:"";width:10px;height:5px;border-left:2px solid var(--text);border-bottom:2px solid var(--text);transform:rotate(-45deg) translate(1px,-1px);opacity:0}
+input[type=checkbox]:checked::before{opacity:1}
+input[type=checkbox]:checked{border-color:var(--text);background:transparent}
+input[type=checkbox]:hover{border-color:var(--text)}
+input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
+input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (forced-colors:active){input[type=checkbox]{border-color:CanvasText}input[type=checkbox]::before{border-color:CanvasText}}
+/* Note switcher */
+#qs-dialog{width:min(520px,92vw);margin:12vh auto 0}
+#qs-dialog input{width:100%}
+.qs-item{padding:8px 10px;cursor:pointer;list-style:none}
+.qs-item[aria-selected=true]{background:var(--surface-2,var(--surface));outline:1px solid var(--control-border)}
+/* Shared spacing and cards: a 4 px spacing scale, one card style, no dashed or dotted decoration, status by a dot plus words. */
+:root{--mono:ui-monospace,"JetBrains Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px}
+:root[data-theme=dark]{color-scheme:dark}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme] body{background:var(--bg);color:var(--text)}
+:root[data-theme] main{background-image:none}
+:root[data-theme] #live-terminal{background-image:none}
+/* Type: one monospace for chrome and terminal */
+h2,h3,h4,legend,.panel-title h2,.nav-label,.stat-label,.stat-value,button,select,input,textarea,.chip,th{font-family:var(--mono)}
+code,pre,kbd,samp,textarea.mono,#live-terminal,#mail-send,#mail-recv,#away-hook,#away-instr,#onb-doc,#note-body{font-family:var(--mono)}
+h2,.panel-title h2,.page-head h2{font-size:1.5rem;font-weight:650;letter-spacing:-.01em;color:var(--text);margin:0}
+h4{font-size:.9375rem;font-weight:620;color:var(--text)}
+.muted,.stat-sub,.settings-panel p{color:var(--muted)}
+.settings-panel p,p.muted{font-size:.875rem;line-height:1.6}
+/* Frame: sidebar and page */
+.brand,.brand-light{color:var(--text);font-family:var(--mono)}
+.brand-light{font-weight:700}
+.nav-item{gap:var(--s3)}
+main{padding:var(--s5)}
+.topbar{border-bottom:1px solid var(--line)}
+.settings-panel,.live-panel,.usage-panel,.notes-panel,.overview-panel{background:transparent;border:0;padding:0;margin:0 0 var(--s5)}
+.panel-title,.page-head{border-bottom:0;padding:0;margin:0 0 var(--s5);align-items:flex-start;gap:var(--s4)}
+.page-head p,.panel-title p{max-width:70ch;margin:var(--s2) 0 0}
+/* One card style */
+.card,.stat,.usage-providers,fieldset,.settings-panel fieldset,.live-panel #live-setup,#live-setup,details.card,dialog.card,.live-layout>aside,.notes-list,.notes-editor{background:var(--surface);border:1px solid var(--line)!important;border-style:solid!important;border-radius:var(--r-card);box-shadow:none}
+.card{margin:0 0 var(--s4)}
+.card+.card{margin-top:0}
+fieldset{margin:0 0 var(--s4);min-width:0}
+fieldset>legend{padding:0 var(--s2)}
+.card-head{margin:0 0 var(--s3);gap:var(--s2)}
+.card-head h3{margin:0}
+details>summary{cursor:pointer;padding:var(--s1) 0;list-style-position:inside}
+details[open]>summary{margin-bottom:var(--s3)}
+.live-panel #live-setup,#live-changes{margin:0 0 var(--s4)}
+.live-layout{gap:var(--s5);margin-top:var(--s5)}
+.live-terminal-panel{padding:0}
+.board-card{background:transparent;border:0;border-top:1px solid var(--line)}
+.board-card{padding:var(--s3)}
+/* Stat tiles */
+.stat-row{gap:var(--s4);margin-bottom:var(--s4)}
+.stat-value[data-bad=true]{color:var(--yellow)}
+/* Controls */
+button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea{color:var(--text);background:var(--bg);border:1px solid var(--control-border);letter-spacing:0}
+button{cursor:pointer}
+button:not(:disabled):hover{box-shadow:none}
+button:disabled,.live-panel button:disabled{opacity:.55;background:var(--surface);border:1px solid var(--line);border-style:solid;color:var(--muted);cursor:not-allowed}
+.settings-panel button,.live-panel button{font-family:var(--mono);font-size:.9375rem;letter-spacing:0}
+/* Start is not here: in the session bar it stays outlined, and its hover is the bar's (no accent fill under its light label). */
+#settings-save:hover,#live-register:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 85%,#fff 15%)!important;color:var(--on-primary)}
+input:focus,select:focus,textarea:focus{outline:0}
+button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label{color:var(--muted);font-size:.8125rem}
+label.check-label,.inline-form label:has(>input[type=checkbox]){color:var(--text);font-size:.9375rem;font-weight:400}
+.inline-form>label{flex-direction:column;align-items:flex-start;gap:var(--s1)}
+.inline-form>label.check-label,.inline-form>label:has(>input[type=checkbox]){flex-direction:row;align-items:center}
+.inline-form>button{align-self:flex-end}
+#live-rename-form{align-items:flex-end}
+#live-rename{flex:none;width:min(360px,100%);min-width:180px;background:var(--bg);border:1px solid var(--control-border);border-radius:var(--r-ctl);padding:8px 12px;font-size:.9375rem;color:var(--text)}
+.chip{border:1px solid var(--line-strong);padding:3px 10px;font-size:.75rem;font-weight:550;color:var(--muted);background:transparent}
+.live-session .chip{padding:1px 8px}
+/* Tables */
+table{border-collapse:collapse;width:100%}
+th{text-align:left;padding:var(--s2) var(--s3)}
+td{padding:10px var(--s3);color:var(--text)}
+tbody tr:hover td{background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
+.overview-panel .ov-scroll,.ov-scroll{border:0}
+/* Roster and status: dot plus words */
+.live-session{background:var(--bg);border:1px solid var(--line);padding:var(--s3);color:var(--text)}
+.live-session[aria-current=true],.live-session.active,.live-session[data-active=true]{background:var(--accent-soft);border-color:var(--accent)}
+.live-session strong,.live-session b{font-family:var(--mono);color:var(--text)}
+#live-project{color:var(--text)}
+#live-state{color:var(--green)}
+/* Dialogs and notices */
+dialog.card{color:var(--text)}
+dialog::backdrop{background:#0008}
+.notice-slim{background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));color:var(--text)}
+.notice-slim strong{color:var(--text)}
+.skip-link{background:var(--accent);color:var(--on-primary)}
+.plain-list li{background:transparent;border:0;border-top:1px solid var(--line);padding:var(--s2) 0}
+/* Fixes seen on a real display */
+.live-panel>details,.live-panel>.card{margin-bottom:var(--s4)}
+.live-panel .live-layout{margin-top:var(--s5)}
+/* Narrow windows: one column, no horizontal scroll */
+@media(max-width:1000px){main{padding:var(--s4)}}
+/* Polish after first look */
+.topbar{padding-bottom:var(--s3);margin-bottom:var(--s5);display:flex;justify-content:space-between;align-items:center}
+details>summary,.live-recipe summary{font-size:.9375rem;font-weight:600;color:var(--text)}
+details.muted>summary{font-weight:500;color:var(--muted);font-size:.875rem}
+.chip{white-space:nowrap}
+#live-terminal,.live-terminal-panel pre{font-family:var(--mono)}
+.settings-panel legend,.settings-panel fieldset>legend{font-family:var(--mono);font-size:1rem;font-weight:620;text-transform:none;letter-spacing:0;color:var(--text)}
+.usage-panel button,.usage-toolbar button,.usage-panel select,.panel-title button{font-size:.9375rem;font-family:var(--mono)}
+.usage-panel th,.usage-panel table th{color:var(--muted);font-family:var(--mono);font-size:.75rem}
+.usage-toolbar{background:var(--surface);border:1px solid var(--line);padding:var(--s4)}
+.usage-providers{overflow:hidden}
+.notes-list .inline-form{flex-wrap:wrap}
+.notes-list input[type=search]{flex:1 1 100%}
+/* Use the whole window: no fixed content cap; two-column pages share the width 2:1 and tables scroll inside their card */
+.settings-panel,.live-panel,.usage-panel,.notes-panel,.overview-panel{max-width:none}
+.two-col{grid-template-columns:minmax(0,2fr) minmax(300px,1fr)}
+.two-col>.card{min-width:0;overflow:hidden}
+.card .ov-scroll,.ov-scroll{overflow-x:auto;max-width:100%}
+.stat-row{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+@media(min-width:1500px){.notes-layout{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}.live-layout{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}}
+/* Documents page */
+#cm-text{white-space:pre-wrap;max-height:60vh;overflow:auto;margin:0}
+#pw-dialog{max-width:720px;width:92vw}
+.docs-panel .card+.card,.docs-panel .two-col>div>.card+.card{margin-top:var(--s4)}
+.docs-shared,.docs-files{list-style:none;margin:0;padding:0}
+.docs-entry{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--line)}
+.docs-entry:first-child{border-top:0}
+.docs-entry .mono{overflow-wrap:anywhere}
+.docs-entry p{margin:4px 0 0}
+.docs-file{display:block;width:100%;text-align:left;font-family:var(--mono);font-size:.8125rem;overflow-wrap:anywhere;background:transparent;border:0;padding:6px 8px}
+.docs-file:hover:not(:disabled){background:var(--surface-2,rgba(127,127,127,.12))}
+.docs-file:disabled{opacity:.55}
+#docs-filter{max-width:220px}
+#docs-add-form{margin-top:var(--s3)}
+#docs-confirm{margin-top:var(--s3)}
+#docs-confirm-text{margin:0;overflow-wrap:anywhere}
+#docs-view-body{overflow-wrap:anywhere}
+#docs-view-body pre{white-space:pre-wrap}
+/* Form rows: the label sits above its field, every control shares one baseline and one height, an empty select is not a sliver */
+.inline-form,.settings-actions{display:flex;flex-wrap:wrap;gap:var(--s3);align-items:flex-end}
+.inline-form>label:not(.check-label):not(:has(>input[type=checkbox])),.settings-actions>label{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:.8125rem;color:var(--muted)}
+.inline-form select,.settings-actions select{min-width:min(14rem,100%)}
+.inline-form input:not([type=checkbox]):not([type=radio]),.inline-form select,.settings-actions select{height:44px;box-sizing:border-box}
+.inline-form>button,.settings-actions>button{min-height:36px}
+.settings-save{margin-top:var(--s4)}
+/* Table headers keep their words whole (a column that is too narrow scrolls inside its card instead of breaking "TOKENS" into "TOK ENS") */
+.overview-panel th,.usage-panel th{white-space:nowrap}
+.overview-panel td:last-child,.overview-panel th:last-child{min-width:5.5rem}
+/* Terminal copy and paste bar */
+.term-tools{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:var(--s3) 0 var(--s2)}
+.term-tools button{min-height:32px;padding:4px 12px}
+.term-tools .check-label{margin-left:var(--s2);font-size:.8125rem}
+/* Page heads and panel tags */
+.page-head h2{margin-top:2px}
+.card-head .chip{margin-left:var(--s2)}
+.nav-count{margin-left:auto;min-width:20px;padding:1px 7px;text-align:center;font-size:.75rem;font-weight:600;border:1px solid var(--line-strong);background:transparent}
+body[data-rail=collapsed] .nav-count{display:none}
+.stat-link{cursor:pointer}
+.stat-link:hover{border-color:var(--accent)}
+.stat-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Welcome page */
+.welcome .role-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s4);margin-top:var(--s4)}
+.role-card{display:flex;flex-direction:column;gap:var(--s2);align-items:flex-start;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.role-card:hover,.role-card:focus-visible{border-color:var(--accent)}
+.role-card strong{font-size:1.125rem}
+.role-card .card-number{font-size:.75rem;letter-spacing:.06em;color:var(--muted)}
+.role-card span:last-child{color:var(--muted);font-size:.875rem}
+/* Terminal look, after the re-psn desktop app (palette and shapes only): the Dark and Light palettes, square corners, double-line
+   frames, sentence-case titles, active menu item with a "> " marker. PaperColor Light and Dark keep their own palettes (above). */
+:root{--r-card:0;--r-ctl:0}
+:root[data-theme=dark]{--bg:#1b1d1e;--surface:#222323;--surface-2:#2f302a;--line:#49483e;--line-strong:#75715e;--text:#cfcfc2;--strong:#f8f8f2;--muted:#8f908a;--accent:#f08cb0;--accent-soft:#3a2630;--pink:#f08cb0;--magenta:#f08cb0;--purple:#ae81ff;--cyan:#66d9ef;--green:#a6e22e;--yellow:#e6db74;--orange:#fd971f;--red:#f92672;--on-primary:#1b1d1e;--control-border:#75715e;--shadow:#000000aa}
+:root[data-theme=light]{--bg:#fdfbfa;--surface:#f4f0ee;--surface-2:#e9e3e0;--line:#c9c1bd;--line-strong:#8a7f80;--text:#3b3d40;--strong:#16181a;--muted:#6b6468;--accent:#b8336f;--accent-soft:#f6dfe9;--pink:#b8336f;--magenta:#b8336f;--purple:#6f42c1;--cyan:#00718c;--green:#3b7d00;--yellow:#8a6d00;--orange:#a85a00;--red:#c0224c;--on-primary:#ffffff;--control-border:#8a7f80;--shadow:#16181a22}
 :root[data-theme] body{font-family:var(--mono);font-size:14px;line-height:1.5;font-variant-ligatures:none}
-:root[data-theme=dark],:root[data-theme=light]{--ls-title:.14em}
 :root[data-theme] *{border-radius:0}
 :root[data-theme] .dot{border-radius:50%}
 :root[data-theme] ::selection{background:var(--accent);color:var(--bg)}
-
 /* Titles */
-:root[data-theme] .page-head h2,:root[data-theme] .panel-title h2,:root[data-theme] h2{font-size:16px;font-weight:400;letter-spacing:var(--ls-title,.14em);text-transform:uppercase;color:var(--strong);display:flex;gap:10px;align-items:center;line-height:1.5}
-:root[data-theme] .page-head h2::before,
-:root[data-theme] .panel-title h2::before{content:"";width:36px;height:14px;flex:none;
-  background:linear-gradient(90deg,var(--pink) 0 25%,var(--cyan) 25% 50%,var(--purple) 50% 75%,var(--line-strong) 75%)}
+:root[data-theme] .page-head h2,:root[data-theme] .panel-title h2,:root[data-theme] h2{font-size:16px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--strong);display:flex;gap:10px;align-items:center;line-height:1.5}
 :root[data-theme] h3,:root[data-theme] .card-head h3,:root[data-theme] legend,:root[data-theme] .settings-panel legend,:root[data-theme] details>summary{font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--strong)}
-:root[data-theme] .eyebrow,:root[data-theme] .nav-label{font-size:12px;font-weight:400;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
-:root[data-theme] .stat-label,:root[data-theme] th{font-size:12px;font-weight:400;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+:root[data-theme] .nav-label{font-size:12px;font-weight:400;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+:root[data-theme] .stat-label,:root[data-theme] th{font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted)}
 :root[data-theme] .stat-value{font-size:22px;font-weight:400;letter-spacing:0;color:var(--strong)}
 :root[data-theme] label{font-weight:400}
-
 /* Frames */
 :root[data-theme] .rail{background:transparent!important;border:0;border-right:3px double var(--line);padding:24px 12px 24px 0}
-:root[data-theme] .card,:root[data-theme] .stat,
-:root[data-theme] fieldset,:root[data-theme] details.card,
-:root[data-theme] dialog.card,:root[data-theme] #live-setup,
-:root[data-theme] .remote-box,:root[data-theme] .usage-providers,
-:root[data-theme] .notes-list,:root[data-theme] .notes-editor,
-:root[data-theme] .live-layout>aside,:root[data-theme] .role-card{
-  background:transparent;border:3px double var(--line)!important;box-shadow:none;padding:12px}
+:root[data-theme] .card,:root[data-theme] .stat,:root[data-theme] fieldset,:root[data-theme] details.card,:root[data-theme] dialog.card,:root[data-theme] #live-setup,:root[data-theme] .usage-providers,:root[data-theme] .notes-list,:root[data-theme] .notes-editor,:root[data-theme] .live-layout>aside,:root[data-theme] .role-card{background:transparent;border:3px double var(--line)!important;box-shadow:none;padding:12px}
 :root[data-theme] .card,:root[data-theme] fieldset,:root[data-theme] details.card,:root[data-theme] #live-setup{padding:12px}
 :root[data-theme] .stat{padding:12px}
-:root[data-theme] .board-col,:root[data-theme] .board-card,:root[data-theme] .live-session,:root[data-theme] .plain-list li,:root[data-theme] .usage-toolbar{border-radius:0}
+:root[data-theme] .board-card,:root[data-theme] .live-session,:root[data-theme] .plain-list li,:root[data-theme] .usage-toolbar{border-radius:0}
 :root[data-theme] .chip,:root[data-theme] .nav-count{border-radius:0}
-
 /* Menu */
 :root[data-theme] .nav-item{border:1px solid transparent;padding:4px 10px;color:var(--text);font-size:14px}
 :root[data-theme] .nav-item:hover{background:var(--surface-2);color:var(--strong);border-color:var(--line)}
@@ -51,19 +498,16 @@
 :root[data-theme] .nav-item.active .nav-text::before{content:"> "}
 :root[data-theme] .nav-count{color:var(--muted);border-color:var(--line)}
 :root[data-theme] .nav-item.active .nav-count{color:var(--text);border-color:var(--line-strong)}
-
 /* Controls: the Sort select keeps its full text */
-:root[data-theme] button,:root[data-theme] select,:root[data-theme] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),:root[data-theme] textarea{
-  font-family:var(--mono);font-size:14px;font-weight:400;border-radius:0;min-height:34px;padding:6px 12px;line-height:1.4}
+:root[data-theme] button,:root[data-theme] select,:root[data-theme] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),:root[data-theme] textarea{font-family:var(--mono);font-size:14px;font-weight:400;border-radius:0;min-height:34px;padding:6px 12px;line-height:1.4}
 :root[data-theme] select{padding-right:28px;line-height:1.5;height:auto;min-height:36px;overflow:visible}
 :root[data-theme] button{background:var(--surface);color:var(--strong);border-color:var(--line-strong)}
 :root[data-theme] button:not(:disabled):hover{background:var(--surface-2);border-color:var(--accent);color:var(--accent)}
-:root[data-theme] button.primary,:root[data-theme] #settings-save,:root[data-theme] #live-start:not(:disabled),:root[data-theme] #live-register:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-primary,var(--bg));font-weight:400}
-:root[data-theme] button.primary:hover,:root[data-theme] #settings-save:hover{background:var(--strong)!important;color:var(--bg);border-color:var(--strong)}
+:root[data-theme] #settings-save,:root[data-theme] #live-start:not(:disabled),:root[data-theme] #live-register:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-primary,var(--bg));font-weight:400}
+:root[data-theme] #settings-save:hover{background:var(--strong)!important;color:var(--bg);border-color:var(--strong)}
 :root[data-theme] input:focus,:root[data-theme] select:focus,:root[data-theme] textarea:focus{border-color:var(--strong);box-shadow:none}
 :root[data-theme] button:focus-visible,:root[data-theme] summary:focus-visible,:root[data-theme] a:focus-visible{outline:2px solid var(--strong);outline-offset:2px}
 :root[data-theme] .inline-form select,:root[data-theme] .settings-actions select{height:auto;min-height:36px}
-
 /* Tables and lists */
 :root[data-theme] th{border-bottom:1px solid var(--line-strong)}
 :root[data-theme] td{border-top:1px solid var(--line)}
@@ -74,11 +518,8 @@
 :root[data-theme] select{background:var(--bg);color:var(--strong)}
 :root[data-theme] a{color:var(--cyan)}
 :root[data-theme] details>summary:hover,:root[data-theme] .stat-link:hover{color:var(--accent)}
-:root[data-theme] .eyebrow{color:var(--cyan)}
 :root[data-theme] body{background-image:none}
 :root[data-theme] .card,:root[data-theme] .stat,:root[data-theme] fieldset{border-color:var(--line)!important}
-
-
 /* Live page, terminal first: a 30 px tab strip, a 30 px session bar, then the terminal takes the rest of the window.
    Setup, per-session settings and help sit in closed drop-downs over the terminal. Tokens only; --accent is selection and
    focus, never a state. States: needs you (yellow, the only loud one), stuck/refused (red), working (green), idle/stopped (hollow). */
@@ -94,9 +535,7 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 #live #live-resume #live-resume-all{order:-1}
 :root[data-theme] #live #live-resume button{flex:none;font-size:12px;min-height:24px;height:24px;padding:0 8px;line-height:22px;letter-spacing:0}
 /* Compact controls inside the Live chrome (one 28 px line). */
-:root[data-theme] #live .live-tabbar button,:root[data-theme] #live .live-tabbar select,:root[data-theme] #live .live-tabbar summary,
-:root[data-theme] #live .live-bar>button,:root[data-theme] #live .live-bar .term-tools button,:root[data-theme] #live .live-quick button,:root[data-theme] #live .live-quick input{
-  font-size:12px;min-height:24px;height:24px;padding:0 8px;line-height:22px;border:1px solid var(--line);background:transparent;color:var(--text);letter-spacing:0;font-weight:400}
+:root[data-theme] #live .live-tabbar button,:root[data-theme] #live .live-tabbar select,:root[data-theme] #live .live-tabbar summary,:root[data-theme] #live .live-bar>button,:root[data-theme] #live .live-bar .term-tools button,:root[data-theme] #live .live-quick button,:root[data-theme] #live .live-quick input{font-size:12px;min-height:24px;height:24px;padding:0 8px;line-height:22px;border:1px solid var(--line);background:transparent;color:var(--text);letter-spacing:0;font-weight:400}
 :root[data-theme] #live .live-tabbar select{-webkit-appearance:none;appearance:none;padding:0 8px;cursor:pointer}
 :root[data-theme] #live .live-bar>button:disabled,:root[data-theme] #live .live-bar .term-tools button:disabled{color:var(--muted);opacity:.7;background:transparent;border-color:var(--line)}
 /* Start stays quiet in the bar (outlined, like its neighbours); the accent is for selection and focus only. */
@@ -163,7 +602,6 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 #live .live-bar-status #term-note{overflow:hidden;text-overflow:ellipsis;min-width:0}
 #live .live-bar-status #term-note:not(:empty){border-left:1px solid var(--line);padding-left:8px;margin-left:2px}
 #live .live-bar .term-tools{display:flex;gap:2px;margin:0;flex:none}
-#live .live-bar .live-actions{display:flex;gap:4px;position:static;padding:0;background:transparent}
 /* The ⋯ menu: Session, Remote, Terminal, Danger. */
 #live .live-pop{position:absolute;z-index:20;top:28px;right:0;width:min(460px,100%);max-height:min(70vh,640px);overflow:auto;white-space:normal;padding:4px 0;background:var(--bg);border:1px solid var(--line-strong);font-size:12px}
 #live .live-pop[hidden],#live .live-quick[hidden],#live [hidden]{display:none!important}
@@ -179,7 +617,8 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 :root[data-theme] #live .live-pop #live-rename{height:28px;width:200px;min-width:0;flex:none;padding:2px 8px;font-size:12px}
 #live #live-project{margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :root[data-theme] #live .live-danger #live-remove,:root[data-theme] #live .live-danger #live-remove-confirm,:root[data-theme] #live .live-danger #live-quit{color:var(--red);border-color:var(--red)}
-#live #live-changes{margin:6px 0 0}#live #live-changes-body{max-height:240px;overflow:auto}
+#live #live-changes{margin:6px 0 0}
+#live #live-changes-body{max-height:240px;overflow:auto}
 #live .live-recipe{margin:6px 0 0}
 /* Quick prompt chips: shown only when opened; a chip pastes, it never sends Enter. */
 #live .live-quick{display:flex;align-items:center;gap:6px;flex:none;min-height:30px;padding:2px 8px;border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap}
@@ -220,23 +659,29 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 #live-switcher li{display:flex;align-items:center;gap:10px;height:28px;padding:0 12px;cursor:pointer}
 #live-switcher li[aria-selected=true]{background:var(--surface);outline:1px solid var(--accent);outline-offset:-1px}
 #live-switcher li:hover{background:var(--surface)}
-#live-switcher .live-row-state{min-width:12ch}#live-switcher .live-row-idle{flex:none;min-width:10ch;color:var(--muted);text-align:right}
-#live-switcher .live-row-state[data-state=needs_you]{color:var(--yellow)}#live-switcher .live-row-state[data-state=working]{color:var(--green)}
+#live-switcher .live-row-state{min-width:12ch}
+#live-switcher .live-row-idle{flex:none;min-width:10ch;color:var(--muted);text-align:right}
+#live-switcher .live-row-state[data-state=needs_you]{color:var(--yellow)}
+#live-switcher .live-row-state[data-state=working]{color:var(--green)}
 #live-switcher .live-row-state[data-state=stuck],#live-switcher .live-row-state[data-state=refused]{color:var(--red)}
 #live-switcher u{text-decoration:underline;text-underline-offset:2px;color:inherit}
 #live-switcher .live-switch-foot{margin:0;padding:4px 12px;border-top:1px solid var(--line);color:var(--muted)}
 @media (forced-colors:active){#live .live-tab[aria-selected=true],#live-switcher li[aria-selected=true]{outline:2px solid Highlight}#live .dot,#live-switcher .dot{forced-color-adjust:none;border-color:CanvasText}}
 /* A narrow terminal column (small window, list open, sidebar open): the bar drops words before it drops a control. */
-@container (max-width:1050px){#live .term-tools .lbl,#live #live-kind,#live #live-quick-target{display:none}}
-@container (max-width:760px){#live .live-bar-status,#live #live-rc-badge{display:none}#live .live-tab{min-width:90px}}
-/* The ⋯ menu's copy items stand in for the bar's copy buttons only when those are hidden. */
+/* The provider stays in the bar at every width: its full name, or its short one ("Claude", "Codex") in a narrow column. */
+#live #live-kind .kind-short{display:none}
+@container (max-width:1050px){#live .term-tools .lbl,#live #live-quick-target,#live #live-kind .kind-long{display:none}#live #live-kind .kind-short{display:inline}}
+@container (max-width:760px){#live .live-bar-status,#live #live-rc-badge{display:none}#live .live-tab{min-width:90px}#live #live-name{min-width:4ch}}
+/* The ⋯ menu's copy items stand in for the bar's copy buttons only when those are hidden: at 760 px and less, so the name, the
+   state word and the provider still fit in the bar. */
 #live .live-more-copy{display:none}
-@container (max-width:560px){#live .live-bar .term-tools{display:none}#live .live-more-copy{display:flex}}
+@container (max-width:760px){#live .live-bar .term-tools{display:none}#live .live-more-copy{display:flex}}
 /* Resume all refusals: a marker on the tab and a compact "Not resumed" list under the resume line. */
-.live-tab-refused{flex:0 0 auto;padding:0 4px;border:1px solid var(--yellow);color:var(--yellow);font-weight:700;line-height:1.2}
-.live-refused ul{margin:4px 0 0;padding-left:18px}.live-refused li{margin:2px 0;overflow-wrap:anywhere}.live-refused li button{margin-left:6px}
+.live-tab-refused{flex:0 0 auto;padding:0 4px;border:1px solid var(--red);color:var(--red);font-weight:700;line-height:1.2}
+.live-refused ul{margin:4px 0 0;padding-left:18px}
+.live-refused li{margin:2px 0;overflow-wrap:anywhere}
+.live-refused li button{margin-left:6px}
 :root[data-theme] #live #live-resume-result:not([hidden]){flex:none;max-height:96px;overflow:auto;margin:0 0 4px;padding:3px 8px;font-size:12px}
-
 /* Board: one 28 px row per session (27 px cell plus its 1 px rule); the state is a dot plus a word. Amber is only for "needs you", red for stuck and
    can't start, green for working, hollow dim dots for idle and stopped. The accent (the app's primary) only marks focus. */
 /* Machine line at the top of the Board: one quiet 22 px line, dim text; only a hot part (load above the CPU count, a nearly full
@@ -252,12 +697,17 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .machine-grid textarea{resize:vertical;font-family:var(--mono)}
 .home-bar{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 0;font-size:12px;color:var(--text)}
 :root[data-theme] .home-bar button{min-height:24px;padding:2px 8px;font-size:12px}
-.home-help{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help;margin-left:auto}
-.home-help:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+/* "?": long help as a tooltip (title) and the accessible name; one line of text stays on the page. */
+.help{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help;font-size:12px;line-height:1;vertical-align:middle}
+.help:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+.home-bar .help{margin-left:auto}
+.help-line .help{margin-left:4px}
 #home-empty{margin:4px 0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #home-table{table-layout:fixed;width:100%;font-size:12px}
 #home-table th{padding:0 8px;height:24px;text-align:left}
-#home-table th:nth-child(1){width:16ch}#home-table th:nth-child(2){width:24%}#home-table th:nth-child(3){width:7ch}
+#home-table th:nth-child(1){width:16ch}
+#home-table th:nth-child(2){width:24%}
+#home-table th:nth-child(3){width:7ch}
 :root[data-theme] .home-row td{height:27px;padding:0 8px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 :root[data-theme] .home-row{cursor:pointer}
 :root[data-theme] .home-row:hover td{background:var(--surface)}
@@ -270,16 +720,15 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .home-row[data-state=stopped] .home-dot{opacity:.7}
 .home-line,.home-idle{color:var(--muted)}
 @media (prefers-reduced-motion:no-preference){.home-row[data-state=needs_you] .home-dot.pulse{animation:home-pulse .6s ease-out 1}}
-/* The Board's page head is sentence case: no spaced capitals, no colour bar. */
-:root[data-theme] #home .page-head h2{text-transform:none;letter-spacing:0}
-:root[data-theme] #home .page-head h2::before{content:none}
 @keyframes home-pulse{50%{opacity:.25}}
 @media (forced-colors:active){:root[data-theme] .home-row:focus{outline:2px solid Highlight}}
 /* Claude config › Integration: one line per integration, state = dot + word (green installed, plain partial, dim not installed; never amber, never primary) */
 .int-line{margin:4px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #int-table{table-layout:fixed;width:100%;font-size:12px;margin:4px 0 8px}
 #int-table th{padding:0 8px;height:24px;text-align:left}
-#int-table th:nth-child(1){width:20ch}#int-table th:nth-child(2){width:24ch}#int-table th:nth-child(4){width:22ch}
+#int-table th:nth-child(1){width:20ch}
+#int-table th:nth-child(2){width:24ch}
+#int-table th:nth-child(4){width:22ch}
 :root[data-theme] .int-row td:last-child{overflow:visible;text-align:right}
 :root[data-theme] .int-row td{height:27px;padding:0 8px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;border-top:1px solid var(--line)}
 :root[data-theme] .int-row button{min-height:22px;padding:0 8px;font-size:12px;line-height:20px}
@@ -300,8 +749,7 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .flow-head{display:flex;align-items:center;gap:8px;min-height:28px;font-size:12px;white-space:nowrap}
 .flow-head h3,.flow-head h4{margin:0}
 .flow-head.flow-sub{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}
-.flow-help{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help}
-.flow-help:focus-visible,.flow-go:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+.flow-go:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
 .flow-tools{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0;overflow:hidden;color:var(--muted)}
 .flow-tools>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .flow-tools label{display:flex;align-items:center;gap:4px;margin:0}
@@ -312,7 +760,10 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 :root[data-theme] .flow-go:not(:disabled):hover{background:transparent;color:var(--strong,var(--text))}
 #subs-table{table-layout:fixed;width:100%;font-size:12px;margin:4px 0}
 #subs-table th{padding:0 8px;height:24px;text-align:left}
-#subs-table th:nth-child(1){width:13ch}#subs-table th:nth-child(3){width:34ch}#subs-table th:nth-child(4){width:9ch}#subs-table th:nth-child(5){width:9ch}
+#subs-table th:nth-child(1){width:13ch}
+#subs-table th:nth-child(3){width:34ch}
+#subs-table th:nth-child(4){width:9ch}
+#subs-table th:nth-child(5){width:9ch}
 :root[data-theme] #subs-table td{height:27px;padding:0 8px;font-size:12px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;border-top:1px solid var(--line)}
 :root[data-theme] #subs-table .flow-group td{color:var(--muted);border-top:1px solid var(--line-strong)}
 #subs-table .flow-group strong{color:var(--strong,var(--text));font-weight:400}
@@ -342,8 +793,6 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .pool-empty{margin:0;height:24px;line-height:24px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .usage-line{display:flex;align-items:center;gap:4px;min-width:0}
 .usage-line-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.usage-help{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border:1px solid var(--line);color:var(--muted);cursor:help;font-size:11px;vertical-align:middle}
-.usage-help:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
 /* Per-session context: a small bar spanning 0 to 500k with a mark at 250k; above it the text colour and the word "high" (no warning colour). */
 .usage-ctx{white-space:nowrap}
 .ctx-track{position:relative;display:inline-block;width:56px;height:8px;margin-right:6px;border:1px solid var(--line-strong);vertical-align:middle;background:var(--bg)}

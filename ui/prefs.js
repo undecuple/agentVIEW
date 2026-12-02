@@ -60,7 +60,6 @@
     if(!PAGES.some(([,key])=>key===page))return;
     for(const [id,key] of PAGES)document.getElementById(id).hidden=page!==key;
     document.querySelector('.topbar strong').textContent={board:'Board',sessions:'Sessions',overview:'All agents',flow:'Flow',welcome:'Welcome',docs:'Documents',notes:'Notes',cc:'Claude config',usage:'Usage',settings:'Settings'}[page];
-    document.querySelector('.demo-pill').textContent={board:'WHO NEEDS YOU',sessions:'LOCAL CLI SESSIONS',overview:'LOCAL OBSERVATIONS',flow:'PROCESS STATUS',welcome:'GET STARTED',docs:'READ-ONLY DOCUMENTS',notes:'APP-OWNED NOTES',cc:'READ-ONLY',usage:'LOCAL USAGE RECORDS',settings:'APP PREFERENCES'}[page];
     for(const [id,key] of NAV){
       const button=document.getElementById(id);button.classList.toggle('active',page===key);if(page===key)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
     }

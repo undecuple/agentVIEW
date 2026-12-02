@@ -5,7 +5,7 @@
   let timer=null,away=false,sig='';
   function draw(s){
     away=s.away;const b=$('away-toggle');b.textContent=s.away?"I'm back":"I'm stepping away";
-    $('away-state').textContent=s.away?`Away since ${new Date(s.since*1000).toLocaleTimeString()}. ${s.pending.length} parked question${s.pending.length===1?'':'s'}. Agents only skip decision boxes if they follow the away instruction (see below).`:(s.pending.length?`You're back. ${s.pending.length} question${s.pending.length===1?' was':'s were'} parked while you were away.`:'Off. Agents only stop asking you when they follow the away instruction (see below).');
+    $('away-state').textContent=s.away?`Away since ${new Date(s.since*1000).toLocaleTimeString()}. ${s.pending.length} parked question${s.pending.length===1?'':'s'}. Only agents that follow the away instruction skip decision boxes.`:(s.pending.length?`You're back. ${s.pending.length} question${s.pending.length===1?' was':'s were'} parked while you were away.`:'Off.');
     $('away-hook').value=s.hook_snippet;$('away-instr').value=s.instruction;
     const nsig=JSON.stringify([s.pending.map(d=>[d.id,d.t,d.question])]);if(nsig===sig)return;sig=nsig;
     const box=$('away-list');box.replaceChildren();box.setAttribute('aria-label','Parked questions');

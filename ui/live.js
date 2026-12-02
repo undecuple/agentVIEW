@@ -69,6 +69,9 @@
   function dotEl(st){const d=document.createElement('span');d.className=`dot st-${st.cls}${st.fresh?' pulse':''}`;d.setAttribute('aria-hidden','true');if(st.cls==='refused')d.textContent='✕';return d;}
   // Short name: the label the person set (not the project title). A suffix every label shares ("-coord") is left out.
   function sharedSuffix(){const ls=sessions.map(s=>s.label||'');if(ls.length<2)return '';const m=ls[0].match(/[-_ ][^-_ ]+$/);if(!m)return '';return ls.every(l=>l.endsWith(m[0])&&l.length>m[0].length)?m[0]:'';}
+  // The saved display name ends in " · Claude" or " · Codex" (the provider's own session list needs it); where the provider is
+  // shown next to the name, drop that suffix so it reads once.
+  const nameOf=s=>String(s.display_name||s.label||'').replace(/ · (Claude|Codex)$/,'');
   const shortOf=(s,cut)=>{const l=s.label||s.display_name||s.id;return cut&&l.endsWith(cut)?l.slice(0,-cut.length):l;};
   let shownTab=null;
   // Enter or Space on a control that opens a session or types into it (a tab, a session-list row, a prompt chip): held, see hold() below.
@@ -212,7 +215,7 @@
     const roster=$('live-roster'),hadRow=roster.contains(document.activeElement)?document.activeElement.dataset.session:null;roster.replaceChildren();const cut=sharedSuffix();
     for(const s of sessions.filter(s=>!$('live-filter').value||s.provider===$('live-filter').value)){
       const st=stateOf(s),button=document.createElement('button');button.type='button';button.className='live-session';button.dataset.session=s.id;button.setAttribute('aria-pressed',String(selected===s.id));
-      button.title=`${s.display_name||s.label} · ${providerName(s.provider)} · ${st.word}`;
+      button.title=`${nameOf(s)} · ${providerName(s.provider)} · ${st.word}`;
       const name=document.createElement('span');name.className='live-row-name';name.textContent=shortOf(s,cut);
       const state=document.createElement('span');state.className='live-row-state';state.textContent=st.word;
       button.append(dotEl(st),name,state);button.onclick=()=>select(s.id);button.onkeydown=e=>keyOpen(e,button,()=>select(s.id));roster.append(button);
@@ -238,14 +241,14 @@
     const dot=(el,st)=>{const d=el.querySelector('.dot'),cls=`dot st-${st.cls}${st.fresh?' pulse':''}`;if(d&&d.className!==cls)d.className=cls;if(d)d.textContent=st.cls==='refused'?'✕':'';};
     tabEls.forEach((t,i)=>{const s=byId.get(tabs[i]),st=stateOf(s);t.dataset.state=st.cls;dot(t,st);t.setAttribute('aria-label',`${shortOf(s,cut)}, ${st.word}`);t.title=tabTitle(s,st,i);});
     opts.forEach((o,i)=>{const t=addText(sessions[i],stateOf(sessions[i]),cut);if(o.textContent!==t)o.textContent=t;});
-    rows.forEach((b,i)=>{const s=shown[i],st=stateOf(s);dot(b,st);b.title=`${s.display_name||s.label} · ${providerName(s.provider)} · ${st.word}`;const w=b.querySelector('.live-row-state');if(w.textContent!==st.word)w.textContent=st.word;});
+    rows.forEach((b,i)=>{const s=shown[i],st=stateOf(s);dot(b,st);b.title=`${nameOf(s)} · ${providerName(s.provider)} · ${st.word}`;const w=b.querySelector('.live-row-state');if(w.textContent!==st.word)w.textContent=st.word;});
     renderBar();renderNeeds();return true;
   }
   function render(){
     renderOutcome();renderResume();renderStates();
     const s=current();
-    $('live-name').textContent=s?(s.display_name||s.label):'Select a registered project';$('live-name').title=s?s.project_dir:'';
-    $('live-kind').textContent=s?`· ${providerName(s.provider)}`:'';$('live-rc-badge').hidden=!(s&&s.remote_control);
+    $('live-name').textContent=s?nameOf(s):'Select a registered project';$('live-name').title=s?s.project_dir:'';
+    {const k=$('live-kind'),p=s?s.provider:'';if(k.dataset.provider!==p){k.dataset.provider=p;k.replaceChildren();if(s){const long=document.createElement('span'),short=document.createElement('span');long.className='kind-long';short.className='kind-short';long.textContent=providerName(p);short.textContent=p==='codex'?'Codex':'Claude';k.append('· ',long,short);}}}$('live-rc-badge').hidden=!(s&&s.remote_control);
     $('live-project').textContent=s?s.project_dir:'';$('live-project').title=s?s.project_dir:'';
     $('live-identity').textContent=s?`${s.project_dir} · App ${s.id} · Provider ${s.provider_session_id||'not established'}${(f=>f&&f.how!=='undo'&&f.new_id===s.provider_session_id?` · followed from ${f.old_id} at ${f.at} (${f.how})`:'')(follows.get(s.id)?.followed)} · ${s.version} · ${s.executable}`:'Session IDs and launch recipes are saved. Terminal content is kept in memory only.';
     $('live-start').textContent=s&&!tools.has(s.provider)?`Inspect ${providerName(s.provider)} first`:s&&(s.attempted||s.bootstrap_attempted)&&!s.provider_session_id?'Identity needs review':s&&s.attempted?'Resume saved ID':'Start new session';

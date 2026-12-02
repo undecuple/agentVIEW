@@ -15,8 +15,10 @@
     }
   }
   async function load(){
-    try{view=await AppIPC.invoke('claude_config_view');}catch(e){$('cc-note').textContent=String(e);return;}
-    $('cc-note').textContent=view.found?`${view.note} File size ${Math.round(view.size/1024)} KB, ${view.top_level_keys} top-level entries${view.has_account_data?', includes account data (not shown)':''}.`:'No ~/.claude.json found. Claude Code creates it on first use.';
+    const head=(line,full)=>{$('cc-note').textContent=line;const h=$('cc-help');h.title=full;h.setAttribute('aria-label',full);};
+    try{view=await AppIPC.invoke('claude_config_view');}catch(e){head(String(e),String(e));return;}
+    if(view.found){const n=view.top_level_keys;head(`Read-only; values are never shown · ${Math.round(view.size/1024)} KB, ${n} ${n===1?'entry':'entries'}`,`${view.note} File size ${Math.round(view.size/1024)} KB, ${n} top-level ${n===1?'entry':'entries'}${view.has_account_data?', includes account data (not shown)':''}.`);}
+    else head('No ~/.claude.json yet','No ~/.claude.json found. Claude Code creates it on first use.');
     $('cc-projects').textContent=String(view.projects.length);$('cc-global').textContent=String(view.global_mcp.length);
     $('cc-untrusted').textContent=String(view.projects.filter(p=>p.trusted===false).length);$('cc-missing').textContent=String(view.projects.filter(p=>!p.exists).length);
     $('cc-mcp').textContent=mcpText(view.global_mcp);draw();

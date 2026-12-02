@@ -264,9 +264,10 @@ fn main() {
             #[cfg(any(not(feature="e2e"),feature="workspace-e2e"))]
             WebviewWindowBuilder::new(app,"workspace",WebviewUrl::External("workspace://localhost/".parse().unwrap()))
                 .title(WORKSPACE_TITLE).inner_size(workspace_width(),1000.0)
-                // "(N) agentVIEW" while N sessions need you: the page sets its document title, this copies only that form.
+                // "(N) agentVIEW" while N sessions need you: the page sets its document title, this copies only that form. A close
+                // status (closing, or a failed close until the next attempt) keeps the title.
                 .on_document_title_changed(|window, title| {
-                    if window.state::<live::LiveState>().is_closing() { return; }
+                    if window.state::<live::LiveState>().title_held() { return; }
                     if let Some(t) = page_title(&title) { let _ = window.set_title(t); }
                 })
                 .on_new_window(|_,_| NewWindowResponse::Deny)

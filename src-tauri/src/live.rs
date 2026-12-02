@@ -12,6 +12,8 @@ pub struct LiveState {
     /// Set once a close has stopped the sessions. The deferred close then closes the window again, and that second request
     /// passes through without running the shutdown a second time.
     closed: Arc<AtomicBool>,
+    /// Set when a close attempt failed; the window title then says so until the next close attempt.
+    close_failed: Arc<AtomicBool>,
 }
 #[derive(Serialize)]
 pub struct ToolInfo { provider: Provider, executable: String, version: String, remembered: bool }
@@ -345,21 +347,23 @@ fn lock_within<T>(m:&Mutex<T>,wait:Duration)->Option<std::sync::MutexGuard<'_,T>
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+/// A failed close: sessions may run again and the page may poll, but the failure title stays until the next close attempt.
+fn close_failed(closing:&AtomicBool,cancel:&AtomicBool,failed:&AtomicBool){failed.store(true,Ordering::Release);closing.store(false,Ordering::Release);cancel.store(false,Ordering::Release);}
 /// Close never blocks the UI waiting for a bootstrap/inspection operation.
 pub fn close_workspace(window:&tauri::Window,state:&LiveState)->bool{
     if state.closed.load(Ordering::Acquire){return true;}
-    state.closing.store(true,Ordering::Release);state.cancel.store(true,Ordering::Release);
+    state.start_close();
     match state.manager.try_lock(){
-        Ok(mut guard)=>{let result=guard.as_mut().map_or(Ok(()),SessionManager::shutdown);if result.is_ok(){state.closed.store(true,Ordering::Release);true}else{state.closing.store(false,Ordering::Release);state.cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Close failed; inspect session storage");false}},
+        Ok(mut guard)=>{let result=guard.as_mut().map_or(Ok(()),SessionManager::shutdown);if result.is_ok(){state.closed.store(true,Ordering::Release);true}else{close_failed(&state.closing,&state.cancel,&state.close_failed);let _=window.set_title("agentVIEW · Close failed; inspect session storage");false}},
         Err(std::sync::TryLockError::WouldBlock)=>{
             let _=window.set_title("agentVIEW · Cancelling session startup before closing");
-            let shared=Arc::clone(&state.manager);let closing=Arc::clone(&state.closing);let cancel=Arc::clone(&state.cancel);let closed=Arc::clone(&state.closed);let window=window.clone();
+            let shared=Arc::clone(&state.manager);let closing=Arc::clone(&state.closing);let cancel=Arc::clone(&state.cancel);let closed=Arc::clone(&state.closed);let failed=Arc::clone(&state.close_failed);let window=window.clone();
             tauri::async_runtime::spawn_blocking(move||{
                 let result=shared.lock().map_err(|_| "Session lock failed".to_string()).and_then(|mut guard|guard.as_mut().map_or(Ok(()),SessionManager::shutdown));
-                if result.is_ok(){closed.store(true,Ordering::Release);let _=window.close();}else{closing.store(false,Ordering::Release);cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Unable to close; inspect session storage");}
+                if result.is_ok(){closed.store(true,Ordering::Release);let _=window.close();}else{close_failed(&closing,&cancel,&failed);let _=window.set_title("agentVIEW · Unable to close; inspect session storage");}
             });false
         },
-        Err(_)=>{let _=window.set_title("agentVIEW · Session lock failed; close prevented");false},
+        Err(_)=>{close_failed(&state.closing,&state.cancel,&state.close_failed);let _=window.set_title("agentVIEW · Session lock failed; close prevented");false},
     }
 }
 
@@ -369,7 +373,11 @@ pub async fn saved_versions(window:tauri::WebviewWindow,state:&LiveState)->Resul
 }
 
 impl LiveState {
-    /// True once the window is closing (its title then carries the close status, which the page must not overwrite).
+    /// True while the window title carries the close status, which the page's "(N) agentVIEW" title must not overwrite: from a
+    /// close attempt until it succeeds, and after a failed one until the next close attempt.
+    fn start_close(&self){self.close_failed.store(false,Ordering::Release);self.closing.store(true,Ordering::Release);self.cancel.store(true,Ordering::Release);}
+    pub fn title_held(&self)->bool{self.closing.load(Ordering::Acquire)||self.close_failed.load(Ordering::Acquire)}
+    /// True while a close attempt is under way (not after a failed one); the background close then goes the normal way.
     pub fn is_closing(&self)->bool{self.closing.load(Ordering::Acquire)}
     /// Running session count without waiting: None when the manager is busy or the workspace is closing; Some(0) when no session was ever used.
     pub fn peek_running(&self)->Option<usize>{
@@ -427,4 +435,19 @@ pub(crate) mod tests{
         assert!(start.elapsed()<Duration::from_secs(1),"the wait is bounded");
         drop(release);t.join().unwrap();
     }
+}
+
+#[cfg(test)]
+mod close_title_tests {
+    use super::*;
+    #[test] fn a_failed_close_keeps_its_title_until_the_next_attempt() {
+        let s=LiveState::default();
+        assert!(!s.title_held(),"the page owns the title at first");
+        s.start_close();assert!(s.title_held()&&s.is_cancelled_for_test());
+        close_failed(&s.closing,&s.cancel,&s.close_failed);
+        assert!(s.title_held()&&!s.closing.load(Ordering::Acquire)&&!s.is_cancelled_for_test(),"after a failed close sessions run again, but the failure title stays");
+        s.start_close();
+        assert!(s.title_held()&&!s.close_failed.load(Ordering::Acquire),"the next attempt clears the failure and holds the title while it runs");
+    }
+    impl LiveState { fn is_cancelled_for_test(&self)->bool{self.cancel.load(Ordering::Acquire)} }
 }
