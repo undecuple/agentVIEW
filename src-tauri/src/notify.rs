@@ -147,8 +147,10 @@ pub fn desktop_notify(window: tauri::WebviewWindow, enabled: Option<bool>, test:
 
 // ---- Wait alert: a session that has been NEEDS YOU or STUCK (the live_states view) for N minutes. The text is the session's
 // name and its state only; it goes through the channels already switched on (desktop notifications, and webhook destinations
-// that chose the "waiting" event). Once per session per wait, at most 6 alerts in 10 minutes in total.
+// that chose the "waiting" event). Once per session per wait, at most 6 alerts in 10 minutes in total. A wait counts as alerted
+// only after a channel accepted the message; a failed one is tried again 1, 2 and 4 minutes later (4 tries per wait at most).
 const WAIT_MIN_DEFAULT: u32 = 10;
+const WAIT_TRIES: u8 = 4;
 const WAIT_CAP: usize = 6;
 const WAIT_WINDOW_S: i64 = 600;
 /// Wait alerts added to one tick's send list, which delivers its first SEND_PER_TICK messages.
@@ -181,35 +183,46 @@ fn wait_active(app: &tauri::AppHandle) -> Option<u32> {
     (desktop_enabled() || waiting_hooks(app) > 0).then_some(minutes)
 }
 
-/// Per session: the state seen last tick and whether this wait was already alerted; plus the send times for the rate cap.
+/// One wait of one session: its state, whether a channel accepted the alert, the tries so far and the earliest next try.
+#[derive(Clone, Copy)]
+struct Episode { state: super::attention::State, done: bool, tries: u8, next_at: i64 }
+/// Per session: the current wait; plus the send times (every try) for the rate cap.
 #[derive(Default)]
-pub struct WaitAlerts { episodes: HashMap<String, (super::attention::State, bool)>, sent: Vec<i64> }
+pub struct WaitAlerts { episodes: HashMap<String, Episode>, sent: Vec<i64> }
+/// Seconds before the next try after `tries` failed ones: 1, 2, 4, then 8 minutes.
+fn wait_backoff(tries: u8) -> i64 { 60 << tries.saturating_sub(1).min(3) }
 /// The only text that leaves the machine: the cleaned session name, its state and the minutes.
 pub fn wait_text(name: &str, state: super::attention::State, mins: i64) -> String {
     let what = if state == super::attention::State::Stuck { "looks stuck" } else { "needs you" };
     format!("agentVIEW: {} {what} ({mins} min)", clean_name(name))
 }
-/// Pure decision. `rows` are (session id, display name, state, since) from live_states. A wait is alerted once, when it has
-/// lasted `minutes`; it re-arms only after the session leaves that state. Over the rate cap, or past `budget` (the room left in
-/// this tick's send list), the alert is not marked as sent and goes out on a later tick.
-pub fn wait_alerts(w: &mut WaitAlerts, rows: &[(&str, &str, super::attention::State, i64)], now: i64, minutes: u32, budget: usize) -> Vec<String> {
+/// Pure decision. `rows` are (session id, display name, state, since) from live_states; the result is (session id, text). A wait
+/// is alerted when it has lasted `minutes`, and counts as alerted only when the caller reports a channel accepted it
+/// (`wait_delivered`); until then it is tried again after the backoff, at most WAIT_TRIES times. It re-arms only after the
+/// session leaves that state. Over the rate cap, or past `budget` (the room left in this tick's send list), nothing is tried
+/// and the alert goes out on a later tick.
+pub fn wait_alerts(w: &mut WaitAlerts, rows: &[(&str, &str, super::attention::State, i64)], now: i64, minutes: u32, budget: usize) -> Vec<(String, String)> {
     use super::attention::State;
     w.sent.retain(|t| now - *t < WAIT_WINDOW_S);
     let mut out = Vec::new();
     let mut next = HashMap::new();
     for &(id, name, state, since) in rows {
-        let mut done = w.episodes.get(id).is_some_and(|&(st, d)| st == state && d);
+        let mut ep = w.episodes.get(id).copied().filter(|e| e.state == state).unwrap_or(Episode { state, done: false, tries: 0, next_at: 0 });
         let waited = now - since;
-        if matches!(state, State::NeedsYou | State::Stuck) && !done && waited >= minutes as i64 * 60 && w.sent.len() < WAIT_CAP && out.len() < budget {
-            out.push(wait_text(name, state, waited / 60));
+        if matches!(state, State::NeedsYou | State::Stuck) && !ep.done && ep.tries < WAIT_TRIES && now >= ep.next_at
+            && waited >= minutes as i64 * 60 && w.sent.len() < WAIT_CAP && out.len() < budget {
+            out.push((id.to_string(), wait_text(name, state, waited / 60)));
             w.sent.push(now);
-            done = true;
+            ep.tries += 1;
+            ep.next_at = now + wait_backoff(ep.tries);
         }
-        next.insert(id.to_string(), (state, done));
+        next.insert(id.to_string(), ep);
     }
     w.episodes = next;
     out
 }
+/// A channel accepted the alert for this session's current wait: it is not sent again until the session leaves the state.
+pub fn wait_delivered(w: &mut WaitAlerts, id: &str) { if let Some(e) = w.episodes.get_mut(id) { e.done = true; } }
 #[derive(Serialize)]
 pub struct WaitAlertStatus { enabled: bool, chosen: Option<bool>, minutes: u32, desktop: bool, webhooks: usize }
 /// Read (both arguments empty), switch on or off (`enabled`), or set the minutes (1-120). The choice is a small file in the app's data folder.
@@ -366,15 +379,17 @@ pub fn start_monitor(app: tauri::AppHandle) {
             }
             lim_started = true;
             // Wait alerts next, as "waiting" messages (desktop, and webhooks that chose that event). A tick without a roster changes nothing.
-            // At most WAIT_PER_TICK per tick, and never past the 5 messages a tick delivers, so an alert is marked sent only when it is
-            // sent and the error, quiet and hook messages after it keep room; the rest go out on later ticks.
+            // At most WAIT_PER_TICK per tick, and never past the 5 messages a tick delivers, so every alert in the list is tried and
+            // the error, quiet and hook messages after it keep room; the rest go out on later ticks. `wait_ids` maps a message's place
+            // in `msgs` to its session, so the wait is marked alerted only when a channel accepted it.
+            let mut wait_ids: Vec<(usize, String)> = Vec::new();
             match (wait_min, &acts, &states) {
                 (None, _, _) => wait = WaitAlerts::default(),
                 (Some(min), Some(a), Some(st)) => {
                     let names: HashMap<&str, &str> = a.iter().map(|x| (x.id.as_str(), x.display_name.as_str())).collect();
                     let rows: Vec<_> = st.iter().map(|x| (x.id.as_str(), names.get(x.id.as_str()).copied().unwrap_or(x.label.as_str()), x.state, x.since)).collect();
                     let budget = WAIT_PER_TICK.min(SEND_PER_TICK.saturating_sub(msgs.len()));
-                    msgs.extend(wait_alerts(&mut wait, &rows, now_s(), min, budget).into_iter().map(|m| ("waiting", m)));
+                    for (id, m) in wait_alerts(&mut wait, &rows, now_s(), min, budget) { wait_ids.push((msgs.len(), id)); msgs.push(("waiting", m)); }
                 }
                 _ => {}
             }
@@ -398,21 +413,23 @@ pub fn start_monitor(app: tauri::AppHandle) {
             if super::kanban::alert_enabled() { msgs.extend(super::kanban::new_blocked(&mut board_known, &super::kanban::all_boards()).into_iter().take(5).map(|m| ("board", m))); } else { board_known = None; }
             if msgs.is_empty() { continue; }
             for (kind, m) in &msgs { if *kind != "finished" { record(kind, m); } }
+            let mut accepted = vec![false; msgs.len()];
             if desktop_enabled() {
-                for (kind, m) in msgs.iter().filter(|(k, _)| *k != "finished").take(SEND_PER_TICK) {
-                    let _ = kind;
+                for (i, (_, m)) in msgs.iter().enumerate().filter(|(_, (k, _))| *k != "finished").take(SEND_PER_TICK) {
                     let r = desktop_send(m);
+                    if r.is_ok() { accepted[i] = true; }
                     if let Ok(mut l) = DESK_LAST.lock() { *l = match &r { Ok(()) => "Last desktop notification sent".into(), Err(e) => format!("Last desktop notification failed: {e}") }; }
                 }
             }
             let state = app.state::<super::WorkspaceState>();
             let hooks = state.0.as_ref().ok().and_then(|m| m.lock().ok()).and_then(|s| s.webhooks().ok()).unwrap_or_default();
-            for (kind, m) in msgs.into_iter().take(SEND_PER_TICK) {
+            for (i, (kind, m)) in msgs.iter().enumerate().take(SEND_PER_TICK) {
                 for h in hooks.iter().filter(|h| h.enabled && h.events.iter().any(|e| e == kind)) {
-                    match send(h.id, &h.url, &m) { Ok(()) => set_last(format!("Last message sent to {}", h.name)), Err(e) => set_last(format!("Last send to {} failed: {e}", h.name)) }
+                    match send(h.id, &h.url, m) { Ok(()) => { accepted[i] = true; set_last(format!("Last message sent to {}", h.name)) } Err(e) => set_last(format!("Last send to {} failed: {e}", h.name)) }
                     std::thread::sleep(Duration::from_secs(2));
                 }
             }
+            for (i, id) in &wait_ids { if accepted[*i] { wait_delivered(&mut wait, id); } }
         }
     });
 }
@@ -507,8 +524,13 @@ mod tests {
         assert_eq!(m.len(), 1); assert!(m[0].1.contains("Agent app-a"), "{}", m[0].1);
     }
     use super::super::attention::State;
-    /// The decision with no per-tick limit (the rate cap still applies).
-    fn wa(w: &mut WaitAlerts, rows: &[(&str, &str, State, i64)], now: i64, minutes: u32) -> Vec<String> { wait_alerts(w, rows, now, minutes, usize::MAX) }
+    /// The decision with no per-tick limit (the rate cap still applies), every alert accepted by a channel.
+    fn wa(w: &mut WaitAlerts, rows: &[(&str, &str, State, i64)], now: i64, minutes: u32) -> Vec<String> { ok(w, rows, now, minutes, usize::MAX) }
+    fn deliver(w: &mut WaitAlerts, out: Vec<(String, String)>) -> Vec<String> { out.into_iter().map(|(id, m)| { wait_delivered(w, &id); m }).collect() }
+    /// One tick whose alerts a channel accepts.
+    fn ok(w: &mut WaitAlerts, rows: &[(&str, &str, State, i64)], now: i64, minutes: u32, budget: usize) -> Vec<String> { let out = wait_alerts(w, rows, now, minutes, budget); deliver(w, out) }
+    /// Delivery fails: the texts only, nothing is marked alerted.
+    fn fail(out: Vec<(String, String)>) -> Vec<String> { out.into_iter().map(|(_, m)| m).collect() }
     #[test] fn wait_alert_waits_for_the_threshold_and_fires_once_per_wait() {
         let mut w = WaitAlerts::default();
         let t0 = 1_000_000;
@@ -551,11 +573,54 @@ mod tests {
         for k in 1..=40 {
             let out = wait_alerts(&mut w, &rows, t0 + 600 + k * 30, 10, 2);
             assert!(out.len() <= 2, "never more than the budget");
-            got.extend(out);
+            got.extend(deliver(&mut w, out));
         }
         let mut names: Vec<String> = got.iter().map(|m| m.split(' ').nth(1).unwrap().to_string()).collect();
         names.sort();
         assert_eq!(names, ids, "every waiting session alerted exactly once");
+    }
+    #[test] fn wait_alert_failed_delivery_is_tried_again_and_a_success_is_sent_once() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        let row = [("a", "n", State::NeedsYou, t0)];
+        // First try at 10 minutes: no channel accepts it.
+        assert_eq!(fail(wait_alerts(&mut w, &row, t0 + 600, 10, 2)), vec!["agentVIEW: n needs you (10 min)"]);
+        // Not again inside the 1-minute backoff, then tried again and accepted.
+        assert!(wait_alerts(&mut w, &row, t0 + 630, 10, 2).is_empty());
+        assert_eq!(ok(&mut w, &row, t0 + 660, 10, 2), vec!["agentVIEW: n needs you (11 min)"]);
+        // After the success: never sent again during this wait.
+        for k in 1..=120 { assert!(wait_alerts(&mut w, &row, t0 + 660 + k * 30, 10, 2).is_empty()); }
+        // A try held by the budget is not a try: nothing goes out and the next tick with room sends it.
+        let mut w = WaitAlerts::default();
+        assert!(wait_alerts(&mut w, &row, t0 + 600, 10, 0).is_empty());
+        assert_eq!(wait_alerts(&mut w, &row, t0 + 630, 10, 2).len(), 1);
+    }
+    #[test] fn wait_alert_gives_up_after_four_failed_tries_with_growing_gaps() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        let row = [("a", "n", State::Stuck, t0)];
+        let mut tries = Vec::new();
+        // A tick every 30 s for two hours, every delivery fails.
+        for k in 0..240 {
+            let now = t0 + 600 + k * 30;
+            if !fail(wait_alerts(&mut w, &row, now, 10, 2)).is_empty() { tries.push(now - t0 - 600); }
+        }
+        assert_eq!(tries, vec![0, 60, 180, 420], "tries 1, 2 and 4 minutes apart, then no more");
+        // The tries count toward the rate cap of 6 in 10 minutes.
+        assert_eq!(w.sent.len(), 0, "the window has passed");
+    }
+    #[test] fn wait_alert_leaving_the_state_re_arms_after_a_give_up_or_a_success() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        for k in 0..20 { fail(wait_alerts(&mut w, &[("a", "n", State::NeedsYou, t0)], t0 + 600 + k * 60, 10, 2)); }
+        assert!(wait_alerts(&mut w, &[("a", "n", State::NeedsYou, t0)], t0 + 3000, 10, 2).is_empty(), "given up for this wait");
+        // The session works, then waits again: a new wait with fresh tries.
+        assert!(wait_alerts(&mut w, &[("a", "n", State::Working, t0)], t0 + 3030, 10, 2).is_empty());
+        let t1 = t0 + 3060;
+        assert_eq!(ok(&mut w, &[("a", "n", State::NeedsYou, t1)], t1 + 600, 10, 2), vec!["agentVIEW: n needs you (10 min)"]);
+        assert!(wait_alerts(&mut w, &[("a", "n", State::NeedsYou, t1)], t1 + 1200, 10, 2).is_empty());
+        // Needs you to stuck is a new wait too, alerted again.
+        assert_eq!(wait_alerts(&mut w, &[("a", "n", State::Stuck, t1)], t1 + 1230, 10, 2).len(), 1);
     }
     #[test] fn wait_alert_text_is_name_and_state_only() {
         let long = format!("{}\n\u{7}tail", "x".repeat(100));
