@@ -35,7 +35,7 @@
     if(!shown())return;
     counts(rows?[['needs_you',count('needs_you'),'need you'],['working',count('working'),'working'],['stopped',count('stopped'),'stopped']]:[]);
     const empty=error?'Session states could not be read — open the Board again to retry'
-      :rows&&!rows.length?'No sessions yet — + New session on the Live page':'';
+      :rows&&!rows.length?'No sessions yet — + New session on the Sessions page':'';
     set($('home-empty'),empty);$('home-empty').title=error;$('home-empty').hidden=!empty;$('home-table').hidden=!list.length;
     // Offered exactly when the Sessions page's Resume all would offer something (the same filter, from live.js).
     $('home-resume').hidden=!resumable;set($('home-resume'),`Resume all (${resumable})`);
@@ -88,6 +88,7 @@
   window.addEventListener('keydown',async e=>{
     if(!(e.ctrlKey&&e.shiftKey&&!e.altKey&&!e.metaKey&&(e.code==='KeyJ'||e.key==='J'||e.key==='j')))return;
     if(e.target&&e.target.closest&&e.target.closest('.xterm,#live-terminal'))return;
+    if(document.querySelector('dialog[open]'))return;
     e.preventDefault();if(e.repeat)return;
     // Held from this keydown, before the read, so a keyup that arrives while it runs still ends the hold.
     const key=e.code||'KeyJ';window.AppLive?.hold(key);

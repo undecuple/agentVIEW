@@ -163,3 +163,39 @@ geometry and nonzero/fully-visible terminal assertions after every resize.
 See [the Niri runner](NIRI.md#live-terminal-resizing). Authenticated Claude testing
 is still deferred. This follow-up does not add Codex, a resource monitor or a
 custom title bar; those requests remain separate wishlist items.
+
+## Terminal-first layout
+
+The Sessions page gives the terminal everything below two one-line bars, and it refits on every resize, sidebar
+collapse or bar change:
+
+- **Tab strip**: one tab per open session, with a state dot, the session's own label (a suffix that every label
+  shares, such as `-coord`, is left out) and the full name and state in the tooltip. Tabs keep a readable minimum
+  width and the strip scrolls sideways. `▾ all` lists every session with its state, `⌕` (or Ctrl+K) opens the
+  switcher, and `+` opens the New session drop-down (Inspect, Register project, role templates). The drop-down
+  starts closed; Esc or a click outside closes it. `☰ list` shows a one-line-per-session list beside the terminal.
+- **Session bar**: dot, name, state and provider, then copy selection, copy the last 100 lines, copy all, paste,
+  prompt chips, Start (only while stopped), Stop process and `⋯`. The `⋯` menu holds Rename, Resume saved ID,
+  Changes, the session identity, Remote Control, copy-on-select and Remove project. Turning Remote Control on and
+  removing a project still ask for a confirmation, which shows the full explanation. When the terminal column is
+  560 px or narrower the bar hides its copy buttons, and the `⋯` menu then offers Copy last 100 lines and Copy all
+  output (Ctrl+Shift+C still copies a selection).
+- **Saved sessions not running** (after a restart, or stopped with a saved ID) show as one line above the tab strip:
+  a short summary, `Resume all (N)` and one `Resume` button per session, scrolling sideways when they do not fit.
+  Nothing resumes until you press one. Hints, notices and the selected session's banner share one line under the bar.
+- **Quick prompts** are chips under the bar, shown only after pressing `prompts`. A chip pastes its text; it never
+  presses Enter.
+- **Switcher**: Ctrl+K anywhere except inside a terminal (where Ctrl+K reaches the CLI) and the Notes page (its own
+  page jump). Type to filter, Up/Down to move, Enter opens that session's tab, Esc closes. It sends nothing. While it
+  is open it keeps reading the roster and redraws when a session changes; the highlight stays on the same session
+  when that reorders the list. While the switcher or any other dialog is open, the page and tab shortcuts
+  (Ctrl+PgUp/PgDn, Alt+1..9, Alt+0, Ctrl+Shift+J) do nothing.
+- **Held keys**: a key that opens a session or pastes into it (Enter or Space on a tab, a session-list row or a prompt
+  chip, Enter in the switcher or on a Board row, Enter or Space on any other button of the Sessions page) never
+  reaches the terminal. Until it is released the focus stays on that control (or on the session's tab when the
+  control was redrawn) and every repeat is dropped; the keyup then moves the focus into the terminal. A prompt chip
+  pastes its text at once, and a held Enter cannot submit it.
+
+State words are the same everywhere: `working` (the process runs; the app does not claim more without a state
+detector), `stopped`, `interrupted`, `starting`, `check setup` and `ended, exit N`. The list and prompt-chip toggles
+are remembered in this browser view only (`agentview.liveRoster`, `agentview.liveQuick`).

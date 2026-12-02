@@ -78,23 +78,149 @@
 :root[data-theme] body{background-image:none}
 :root[data-theme] .card,:root[data-theme] .stat,:root[data-theme] fieldset{border-color:var(--line)!important}
 
-/* Session tabs on the Live page (Konsole-like): square, mono, the active tab inverted like the active nav item. */
-.live-tabbar{display:flex;align-items:stretch;gap:0;border-bottom:1px solid var(--line);margin-top:8px;min-width:0}
-#live-tabs{display:flex;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:thin}
-.live-tab{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;max-width:220px;padding:4px 4px 4px 10px;border:1px solid var(--line);border-bottom:0;margin-right:-1px;background:var(--surface);color:var(--text);font-family:var(--mono);font-size:.8125rem;cursor:pointer;border-radius:0;user-select:none}
-.live-tab .dot{display:inline-block;flex:0 0 auto;width:8px;height:8px;background:var(--muted);border-radius:0}
-.live-tab .dot.running{background:var(--green)}.live-tab .dot.exited,.live-tab .dot.failed,.live-tab .dot.error{background:var(--red,#f92672)}
-.live-tab-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+
+/* Live page, terminal first: a 30 px tab strip, a 30 px session bar, then the terminal takes the rest of the window.
+   Setup, per-session settings and help sit in closed drop-downs over the terminal. Tokens only; --accent is selection and
+   focus, never a state. States: needs you (yellow, the only loud one), stuck/refused (red), working (green), idle/stopped (hollow). */
+body[data-page=sessions] .topbar,body[data-page=sessions] main>footer,body[data-page=sessions] #preferences-notice:empty{display:none}
+body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
+#live:not([hidden]){display:flex;flex-direction:column;height:calc(100vh - var(--live-top,0px) - 8px);min-height:320px;max-width:none;margin:0;padding:0;border:0;background:transparent;font-size:12px}
+#live .live-layout{display:flex;flex:1 1 auto;min-height:0;gap:0;margin:0;grid-template-columns:none}
+#live .live-terminal-panel{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;position:relative;padding:0;overflow-x:clip;container-type:inline-size}
+/* Saved sessions not running: one clamped line (summary, Resume all first, then one button per session, scrolling sideways). */
+:root[data-theme] #live #live-resume:not([hidden]){display:flex;align-items:center;gap:8px;flex:none;box-sizing:border-box;max-height:32px;margin:0 0 4px;padding:3px 8px;border-width:1px!important;border-style:solid!important;font-size:12px;white-space:nowrap;overflow:hidden}
+#live #live-resume>p{flex:0 1 auto;min-width:10ch;max-width:45%;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+#live #live-resume>.inline-form{display:flex;flex:1 1 auto;flex-wrap:nowrap;gap:4px;min-width:0;margin:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+#live #live-resume #live-resume-all{order:-1}
+:root[data-theme] #live #live-resume button{flex:none;font-size:12px;min-height:24px;height:24px;padding:0 8px;line-height:22px;letter-spacing:0}
+/* Compact controls inside the Live chrome (one 28 px line). */
+:root[data-theme] #live .live-tabbar button,:root[data-theme] #live .live-tabbar select,:root[data-theme] #live .live-tabbar summary,
+:root[data-theme] #live .live-bar>button,:root[data-theme] #live .live-bar .term-tools button,:root[data-theme] #live .live-quick button,:root[data-theme] #live .live-quick input{
+  font-size:12px;min-height:24px;height:24px;padding:0 8px;line-height:22px;border:1px solid var(--line);background:transparent;color:var(--text);letter-spacing:0;font-weight:400}
+:root[data-theme] #live .live-tabbar select{-webkit-appearance:none;appearance:none;padding:0 8px;cursor:pointer}
+:root[data-theme] #live .live-bar>button:disabled,:root[data-theme] #live .live-bar .term-tools button:disabled{color:var(--muted);opacity:.7;background:transparent;border-color:var(--line)}
+/* Start stays quiet in the bar (outlined, like its neighbours); the accent is for selection and focus only. */
+:root[data-theme] #live #live-start:not(:disabled){border-color:var(--line-strong);color:var(--strong,var(--text))}
+:root[data-theme] #live .live-bar>button:not(:disabled):hover{background:var(--surface-2);color:var(--strong,var(--text))}
+/* Tab strip */
+#live .live-tabbar{display:flex;align-items:flex-end;gap:4px;height:30px;flex:none;margin:0;border-bottom:1px solid var(--line);min-width:0;position:static}
+#live #live-tabs{display:flex;flex:1 1 auto;min-width:0;height:30px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;align-items:flex-end}
+#live #live-tabs::-webkit-scrollbar{display:none}
+#live .live-tab{display:flex;align-items:center;gap:6px;flex:0 0 auto;min-width:110px;max-width:200px;height:28px;padding:0 2px 0 10px;border:1px solid transparent;border-bottom:0;margin:0;background:transparent;color:var(--muted);font-family:var(--mono);font-size:12px;cursor:pointer;user-select:none;position:relative}
+#live .live-tab:hover{color:var(--text);background:var(--surface)}
+#live .live-tab-name{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+:root[data-theme] #live .live-tab[aria-selected=true]{background:var(--surface);color:var(--strong,var(--text));border-color:var(--line);box-shadow:inset 0 2px 0 var(--accent)}
+:root[data-theme] #live .live-tab .live-tab-close{flex:0 0 auto;visibility:hidden;border:0;background:transparent;color:inherit;padding:0 6px;margin:0;min-height:0;height:auto;line-height:1.4;font:inherit;cursor:pointer;box-shadow:none}
+:root[data-theme] #live .live-tab:hover .live-tab-close,:root[data-theme] #live .live-tab[aria-selected=true] .live-tab-close,:root[data-theme] #live .live-tab .live-tab-close:focus-visible{visibility:visible}
+:root[data-theme] #live .live-tab .live-tab-close:hover{background:var(--surface-2);color:var(--text)}
+#live .live-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#live .live-tab-add{flex:0 0 auto;width:calc(9ch + 18px);max-width:none;margin:0 0 2px;font-family:var(--mono)}
+#live .live-icon{flex:none;margin:0 0 2px}
+:root[data-theme] #live #live-switch{font-size:14px}
+:root[data-theme] #live #live-roster-toggle[aria-pressed=true]{border-color:var(--accent);color:var(--strong,var(--text))}
+/* Status dots: shape and colour, always with a word next to them or in the tooltip. */
+#live .dot,#live-switcher .dot{display:inline-block;flex:0 0 auto;width:8px;height:8px;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--muted);background:transparent;font-size:10px;line-height:6px;text-align:center}
+#live .dot.st-working,#live-switcher .dot.st-working{background:var(--green);border-color:var(--green)}
+#live .dot.st-needs,#live-switcher .dot.st-needs{background:var(--yellow);border-color:var(--yellow);animation:live-needs .6s ease-out 1}
+#live .dot.st-stuck,#live-switcher .dot.st-stuck{background:var(--red);border-color:var(--red)}
+#live .dot.st-stopped,#live-switcher .dot.st-stopped{opacity:.75}
+#live .dot.st-refused,#live-switcher .dot.st-refused{width:auto;height:auto;border:0;border-radius:0;color:var(--red);line-height:1;font-size:11px}
+@keyframes live-needs{0%{box-shadow:0 0 0 0 var(--yellow)}100%{box-shadow:0 0 0 6px transparent}}
+@media (prefers-reduced-motion:reduce){#live .dot,#live-switcher .dot{animation:none}}
+#live .live-tab[data-state=needs]{color:var(--yellow)}
+/* New session: the + drop-down over the top of the terminal. */
+:root[data-theme] #live #live-setup{flex:none;margin:0 0 2px;position:static;padding:0;border:0!important;background:transparent}
+:root[data-theme] #live .live-drawer>summary{list-style:none;display:flex;align-items:center;cursor:pointer;color:var(--text)}
+#live .live-drawer>summary::-webkit-details-marker{display:none}
+:root[data-theme] #live .live-drawer[open]>summary{border-color:var(--accent);color:var(--strong,var(--text))}
+#live .live-drawer-body{position:absolute;z-index:20;top:30px;right:0;width:min(720px,100%);max-height:calc(100% - 40px);overflow:auto;padding:12px;background:var(--bg);border:1px solid var(--line-strong);font-size:12px}
+#live .live-drawer-title{margin:0 0 8px;color:var(--strong,var(--text))}
+#live .live-drawer-body p{margin:4px 0}
+#live .live-drawer-body .live-create{margin:8px 0}
+#live .live-drawer-body #onb{margin:8px 0;border-top:1px solid var(--line);padding-top:8px}
+#live .live-drawer-body #onb-doc{width:100%}
+#live .live-drawer-foot{margin-top:8px;justify-content:space-between}
+#live .live-oneline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Session bar */
+#live .live-bar{display:flex;align-items:center;gap:6px;height:30px;flex:none;padding:0 4px 0 8px;border-bottom:1px solid var(--line);position:relative;min-width:0;white-space:nowrap}
+:root[data-theme] #live .live-bar h3,#live #live-name{margin:0;font-size:12px;color:var(--strong,var(--text));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:6ch;flex:0 1 auto;letter-spacing:0}
+#live .live-word{color:var(--muted);flex:none}
+:root[data-theme] #live #live-state{color:var(--muted)}
+:root[data-theme] #live #live-state[data-state=working]{color:var(--green)}
+:root[data-theme] #live #live-state[data-state=needs]{color:var(--yellow)}
+:root[data-theme] #live #live-state[data-state=stuck],:root[data-theme] #live #live-state[data-state=refused]{color:var(--red)}
+#live .live-bar-status{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+#live .live-bar .term-tools{display:flex;gap:2px;margin:0;flex:none}
+#live .live-bar .live-actions{display:flex;gap:4px;position:static;padding:0;background:transparent}
+/* The ⋯ menu: Session, Remote, Terminal, Danger. */
+#live .live-pop{position:absolute;z-index:20;top:30px;right:0;width:min(460px,100%);max-height:min(70vh,640px);overflow:auto;white-space:normal;padding:4px 0;background:var(--bg);border:1px solid var(--line-strong);font-size:12px}
+#live .live-pop[hidden],#live .live-quick[hidden],#live [hidden]{display:none!important}
+#live .live-group{padding:6px 12px;border-top:1px solid var(--line)}
+#live .live-group:first-child{border-top:0}
+:root[data-theme] #live .live-group-title{margin:0 0 4px;font-size:12px;color:var(--muted);letter-spacing:0;text-transform:none}
+#live .live-group p{margin:4px 0}
+#live .live-group .inline-form{gap:6px;margin:4px 0}
+:root[data-theme] #live .live-pop button,:root[data-theme] #live .live-pop input:not([type=checkbox]),:root[data-theme] #live .live-drawer-body button,:root[data-theme] #live .live-drawer-body input,:root[data-theme] #live .live-drawer-body select{font-size:12px;min-height:26px;padding:2px 8px}
+:root[data-theme] #live .live-pop .inline-form input:not([type=checkbox]),:root[data-theme] #live .live-drawer-body input:not([type=checkbox]),:root[data-theme] #live .live-drawer-body select{height:28px;min-height:28px;padding:2px 8px;font-size:12px}
+#live .live-pop .inline-form>label,#live .live-drawer-body .inline-form>label{flex-direction:row;align-items:center;gap:6px;font-size:12px}
+#live .live-pop .inline-form,#live .live-drawer-body .inline-form{align-items:center}
+:root[data-theme] #live .live-pop #live-rename{height:28px;width:200px;min-width:0;flex:none;padding:2px 8px;font-size:12px}
+#live #live-project{margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root[data-theme] #live .live-danger #live-remove,:root[data-theme] #live .live-danger #live-remove-confirm,:root[data-theme] #live .live-danger #live-quit{color:var(--red);border-color:var(--red)}
+#live #live-changes{margin:6px 0 0}#live #live-changes-body{max-height:240px;overflow:auto}
+#live .live-recipe{margin:6px 0 0}
+/* Quick prompt chips: shown only when opened; a chip pastes, it never sends Enter. */
+#live .live-quick{display:flex;align-items:center;gap:6px;flex:none;min-height:30px;padding:2px 8px;border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap}
+#live .live-quick .quick-buttons,#live .live-quick .quick-custom{display:flex;gap:4px;margin:0;flex-wrap:nowrap}
+:root[data-theme] #live .live-quick .quick-buttons button{border-radius:12px}
+:root[data-theme] #live .live-quick input{width:220px;min-width:120px;flex:none;background:var(--bg)}
+#live #live-quick-target{flex:none}
+:root[data-theme] #live #live-quick-toggle[aria-expanded=true],:root[data-theme] #live #live-more[aria-expanded=true]{border-color:var(--accent);color:var(--strong,var(--text))}
+/* Messages: one line each, only when there is something to say. */
+/* Hint, notice, follow and the session banner share one line; each ellipsises, the full text stays in the element. */
+#live .live-msgs{flex:none;display:flex;align-items:center;min-width:0;overflow:hidden}
+#live .live-msgs>*{flex:0 1 auto;min-width:0}
+#live .live-msgs>p{margin:0;padding:2px 8px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#live .live-msgs>.live-banner{order:-1}
+#live .live-msgs>p:empty{display:none}
+#live #live-notice{min-height:0;color:var(--text)}
+:root[data-theme] #live .live-banner{margin:0;border:0;background:var(--surface);border-radius:0}
+#live #live-follow{padding:2px 8px;margin:0;font-size:12px;flex-wrap:nowrap;white-space:nowrap;overflow:hidden}
+/* The terminal: no frame, fills the rest. */
+:root[data-theme] #live #live-terminal{flex:1 1 auto;height:auto;min-height:120px;padding:4px 0 0 4px;border:0;background:var(--bg);background-image:none;overflow:hidden}
+#live #live-terminal:not(:has(.xterm)){height:auto}
+#live #live-terminal:not(:has(.xterm))::before{content:"No terminal yet. Pick a session tab and press Start, or press + to register a project."}
+/* Session list (toggle "☰ list"): one line per session, 220 px. */
+:root[data-theme] #live #live-side{flex:0 0 220px;width:220px;min-width:0;overflow:auto;margin:0 8px 0 0;padding:4px 0;border:0!important;border-right:1px solid var(--line)!important;background:transparent}
+#live .live-side-head{padding:0 4px 4px}
+:root[data-theme] #live #live-filter{font-size:12px;min-height:28px;height:28px;padding:0 20px 0 4px;margin:0;width:100%;max-width:none}
+#live #live-roster{display:block}
+:root[data-theme] #live .live-session{display:flex;align-items:center;gap:6px;width:100%;height:28px;min-height:28px;margin:0;padding:0 8px;border:0;border-radius:0;background:transparent;color:var(--text);font-size:12px;text-align:left}
+:root[data-theme] #live .live-session:hover{background:var(--surface)}
+:root[data-theme] #live .live-session[aria-pressed=true]{background:var(--surface);outline:1px solid var(--accent);outline-offset:-1px}
+#live .live-row-name,#live-switcher .live-row-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#live .live-row-state,#live-switcher .live-row-state,#live-switcher .live-row-kind{flex:none;color:var(--muted)}
+/* Ctrl+K switcher: 560 px, 20% from the top, one modal layer with a dim backdrop. */
+:root[data-theme] #live-switcher{position:fixed;top:20vh;margin:0 auto;width:min(560px,calc(100vw - 32px));max-height:60vh;padding:0;border:1px solid var(--line-strong)!important;background:var(--bg);color:var(--text);box-shadow:0 12px 32px var(--shadow,#0008);font-size:12px}
+#live-switcher::backdrop{background:#0008}
+:root[data-theme] #live-switcher input{width:100%;min-height:36px;border:0;border-bottom:1px solid var(--line);font-size:13px;padding:6px 12px;background:var(--bg);color:var(--text)}
+#live-switcher ul{list-style:none;margin:0;padding:4px 0;max-height:calc(60vh - 80px);overflow:auto}
+#live-switcher li{display:flex;align-items:center;gap:10px;height:28px;padding:0 12px;cursor:pointer}
+#live-switcher li[aria-selected=true]{background:var(--surface);outline:1px solid var(--accent);outline-offset:-1px}
+#live-switcher li:hover{background:var(--surface)}
+#live-switcher .live-row-state{min-width:12ch}#live-switcher .live-row-kind{min-width:11ch}
+#live-switcher .live-switch-foot{margin:0;padding:4px 12px;border-top:1px solid var(--line);color:var(--muted)}
+@media (forced-colors:active){#live .live-tab[aria-selected=true],#live-switcher li[aria-selected=true]{outline:2px solid Highlight}#live .dot,#live-switcher .dot{forced-color-adjust:none;border-color:CanvasText}}
+/* A narrow terminal column (small window, list open, sidebar open): the bar drops words before it drops a control. */
+@container (max-width:1050px){#live .term-tools .lbl,#live #live-kind,#live #live-quick-target{display:none}}
+@container (max-width:760px){#live .live-bar-status,#live #live-rc-badge{display:none}#live .live-tab{min-width:90px}}
+/* The ⋯ menu's copy items stand in for the bar's copy buttons only when those are hidden. */
+#live .live-more-copy{display:none}
+@container (max-width:560px){#live .live-bar .term-tools{display:none}#live .live-more-copy{display:flex}}
+/* Resume all refusals: a marker on the tab and a compact "Not resumed" list under the resume line. */
 .live-tab-refused{flex:0 0 auto;padding:0 4px;border:1px solid var(--yellow);color:var(--yellow);font-weight:700;line-height:1.2}
 .live-refused ul{margin:4px 0 0;padding-left:18px}.live-refused li{margin:2px 0;overflow-wrap:anywhere}.live-refused li button{margin-left:6px}
-:root[data-theme] .live-tab .live-tab-close{flex:0 0 auto;border:0;background:transparent;color:inherit;padding:0 6px;margin:0;min-height:0;min-width:0;height:auto;line-height:1.4;font:inherit;cursor:pointer;border-radius:0;box-shadow:none}
-:root[data-theme] .live-tab .live-tab-close:hover,:root[data-theme] .live-tab .live-tab-close:focus-visible{background:var(--accent-soft,var(--surface-2,var(--surface)));color:var(--text)}
-.live-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-:root[data-theme] .live-tab[aria-selected=true]{background:var(--accent);color:var(--on-primary,var(--bg));border-color:var(--accent)}
-:root[data-theme] .live-tab[aria-selected=true] .live-tab-name::before{content:"> "}
-:root[data-theme] .live-tab[aria-selected=true] .dot{outline:1px solid var(--on-primary,var(--bg))}
-.live-tab-add{flex:0 0 auto;width:auto;min-width:44px;max-width:220px;margin-left:4px;border-radius:0;font-family:var(--mono)}
-@media (forced-colors:active){.live-tab[aria-selected=true]{outline:2px solid Highlight}}
+:root[data-theme] #live #live-resume-result:not([hidden]){flex:none;max-height:96px;overflow:auto;margin:0 0 4px;padding:3px 8px;font-size:12px}
 
 /* Board: one 28 px row per session (27 px cell plus its 1 px rule); the state is a dot plus a word. Amber is only for "needs you", red for stuck and
    can't start, green for working, hollow dim dots for idle and stopped. The accent (the app's primary) only marks focus. */

@@ -10,7 +10,7 @@
     // The Board is the startup page (the one-time welcome may open over it on a first run with nothing set up).
     assert(document.body.dataset.page==='board'||document.body.dataset.page==='welcome','the Board is the home page');
     await AppWelcome.firstRun();AppNav.navigate('board');assert(!$('home').hidden&&$('show-board').getAttribute('aria-current')==='page','the Board opens from its sidebar entry');
-    await until(()=>!$('home-empty').hidden&&$('home-empty').textContent==='No sessions yet — + New session on the Live page','an empty Board is one line');
+    await until(()=>!$('home-empty').hidden&&$('home-empty').textContent==='No sessions yet — + New session on the Sessions page','an empty Board is one line');
     await AppPrefs.patch({demo_mode:true});await until(()=>document.body.dataset.demo==='true','demo workspace enabled for this test');AppNav.navigate('agents');
     assert(document.body.dataset.demoTimer==='5000','the demo moves on every 5 s while its page is shown');
     AppNav.navigate('sessions');assert(document.body.dataset.demoTimer==='off','the demo timer stops while another page is shown');AppNav.navigate('agents');

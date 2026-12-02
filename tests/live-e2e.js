@@ -32,6 +32,12 @@
     const key=(init)=>{const ev=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,...init});ta().focus();ta().dispatchEvent(ev);return ev;};
     await select(a);await select(b);
     assert(tab(a)&&tab(b),'each opened session has a tab');
+    { // Terminal first: the terminal takes most of the window; tabs stay readable.
+      const r=$('live-terminal').getBoundingClientRect(),need=0.85*window.innerHeight;
+      assert(r.height>=need&&r.bottom<=window.innerHeight+2,`the terminal fills at least 85% of the window (${Math.round(r.height)} of ${window.innerHeight} px)`);
+      assert(tabEls().every(t=>t.getBoundingClientRect().width>=109),'tabs keep a readable minimum width');
+      assert(tab(a).title.includes(a.display_name)&&/working/.test(tab(a).title)&&tab(a).querySelector('.dot.st-working'),'a tab shows a state dot, with the full name and the state in its tooltip');
+    }
     assert(tab(b).getAttribute('aria-selected')==='true'&&tab(a).getAttribute('aria-selected')==='false','the active tab follows the selected session');
     assert($('live-tabs').getAttribute('role')==='tablist'&&tabEls().every(t=>t.getAttribute('role')==='tab'),'tabs carry tablist and tab roles');
     tab(a).click();await until(()=>shown(a),'clicking a tab switches the terminal');
@@ -50,7 +56,7 @@
     assert(/still running/.test($('live-notice').textContent),'closing a running tab says the session keeps running');
     assert((await snapshot()).find(s=>s.id===a.id).status==='running','closing a tab never stops its process');
     assert(shown(b)&&tab(b).getAttribute('aria-selected')==='true','closing the active tab switches to its neighbour');
-    const add=$('live-tab-add');assert([...add.options].some(o=>o.value===a.id),'the + menu offers the closed session');
+    const add=$('live-tab-add');assert([...add.options].some(o=>o.value===a.id&&/no tab/.test(o.textContent))&&[...add.options].filter(o=>o.value).length===sessions.length,'the ▾ list shows every session with its state, the closed one included');
     add.value=a.id;add.dispatchEvent(new Event('change'));
     await until(()=>tab(a)&&shown(a),'the + menu reopens the session in a tab');
     tab(a).dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true}));
@@ -58,6 +64,87 @@
     assert((await snapshot()).find(s=>s.id===a.id).status==='running','middle click does not stop the process either');
     await select(a);assert(tab(a)?.getAttribute('aria-selected')==='true','selecting from the list reopens and activates its tab');
     $('live-tabbar').scrollIntoView({block:'start'});report('capture','tabs');await new Promise(r=>setTimeout(r,1400));
+    { // Ctrl+K: inside the terminal it belongs to the CLI; anywhere else it opens the session switcher.
+      // xterm reads keyCode, which a synthetic KeyboardEventInit cannot set; the PTY echoes the control byte as ^K.
+      const ctrlK=()=>{const ev=new KeyboardEvent('keydown',{key:'k',code:'KeyK',ctrlKey:true,bubbles:true,cancelable:true});Object.defineProperty(ev,'keyCode',{get:()=>75});Object.defineProperty(ev,'which',{get:()=>75});return ev;};
+      const sa=(await snapshot()).find(x=>x.id===a.id),ev=ctrlK();
+      tab(a).click();await until(()=>shown(a)&&ta(),'session a shown for Ctrl+K');ta().focus();ta().dispatchEvent(ev);
+      assert(!$('live-switcher').open,'Ctrl+K inside the terminal does not open the switcher');
+      await until(async()=>(await output(sa)).includes('^K'),'Ctrl+K inside the terminal reaches the PTY as \\x0b');
+      await invoke('live_write',{id:sa.id,generation:sa.generation,data:'\u0015'});
+      $('live-switch').focus();$('live-switch').dispatchEvent(new KeyboardEvent('keydown',{key:'k',code:'KeyK',ctrlKey:true,bubbles:true,cancelable:true}));
+      await until(()=>$('live-switcher').open&&$('live-switch-list').querySelectorAll('[role=option]').length===sessions.length,'Ctrl+K outside the terminal opens the switcher with every session');
+      assert([...$('live-switch-list').querySelectorAll('[role=option]')].every(o=>o.querySelector('.dot')&&o.querySelector('.live-row-state').textContent),'each switcher row has a state dot and word');
+      const sw=$('live-switch-input'),swKey=k=>sw.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+      swKey('Escape');await until(()=>!$('live-switcher').open,'Esc closes the switcher');
+      $('live-switch').click();await until(()=>$('live-switcher').open,'the switcher opens from its button');
+      { // A modal owns the keyboard: the page and tab shortcuts do nothing behind the open switcher.
+        const on=()=>$('live-tabs').querySelector('[aria-selected=true]')?.dataset.tab,was=on();
+        for(const init of [{key:'PageDown',code:'PageDown',ctrlKey:true},{key:'PageUp',code:'PageUp',ctrlKey:true},{key:'1',code:'Digit1',altKey:true},{key:'0',code:'Digit0',altKey:true}])
+          sw.dispatchEvent(new KeyboardEvent('keydown',{...init,bubbles:true,cancelable:true}));
+        await new Promise(r=>setTimeout(r,300));
+        assert($('live-switcher').open&&!$('live').hidden&&on()===was,'with the switcher open, Ctrl+PgDn, Ctrl+PgUp, Alt+1 and Alt+0 change neither the tab nor the page');
+      }
+      sw.value=a.label;sw.dispatchEvent(new Event('input'));
+      await until(()=>$('live-switch-list').querySelectorAll('[role=option]').length===1&&$('live-switch-list').querySelector('u'),'typing filters the switcher and marks the match');
+      // A key that opens a session (or pastes into it) and is still held: until its keyup the focus stays off the terminal on
+      // the control (or the session's tab), every repeat is dropped, and the fixture PTY gets no Enter. Real keyboard events
+      // only (keydown, repeats, keyup), no .click().
+      const sleep=ms=>new Promise(r=>setTimeout(r,ms)),inTerm=()=>!!document.activeElement?.closest?.('.xterm,#live-terminal');
+      const ek=(type,repeat)=>{const ev=new KeyboardEvent(type,{key:'Enter',code:'Enter',repeat,bubbles:true,cancelable:true});Object.defineProperty(ev,'keyCode',{get:()=>13});Object.defineProperty(ev,'which',{get:()=>13});return ev;};
+      async function heldEnterSendsNothing(s,what,press,ready,keeps,pasted){
+        const from=(await output(s)).length,real=AppIPC.invoke;let writes=0,dropped=0,off=0,kept,on,handed;
+        AppIPC.invoke=(cmd,x)=>{if(cmd==='live_write')writes++;return real(cmd,x);};
+        try{
+          press(ek('keydown',false));
+          await until(()=>ready(from),`${what}: Enter opens it`);
+          const a=document.activeElement;kept=keeps(a);on=a?.id||a?.dataset?.tab||a?.dataset?.session||a?.tagName;
+          for(let i=0;i<8;i++){const ev=ek('keydown',true);(document.activeElement||document.body).dispatchEvent(ev);if(ev.defaultPrevented)dropped++;if(!inTerm())off++;await sleep(40);}
+          {const ev=ek('keydown',true);ta().dispatchEvent(ev);if(ev.defaultPrevented)dropped++;}
+          (document.activeElement||document.body).dispatchEvent(ek('keyup',false));
+          handed=document.activeElement===ta();
+          await sleep(600);
+        }finally{AppIPC.invoke=real;}
+        // What reached the CLI first, then where the focus was.
+        assert(writes===(pasted?1:0),`${what}: ${pasted?'only the paste was':'nothing was'} written while Enter was held (${writes} writes)`);
+        assert(kept,`${what}: the focus waits on the control (on ${on})`);
+        assert(dropped===9&&off===8,`${what}: a held Enter's repeats are dropped (${dropped} of 9) and the focus stays off the terminal (${off} of 8)`);
+        assert(handed,`${what}: the Enter keyup hands the focus to the terminal`);
+        ta().dispatchEvent(ctrlK());
+        await until(async()=>(await output(s)).slice(from).includes('^K'),`${what}: keys reach the terminal again after Enter is released`);
+        const sent=(await output(s)).slice(from);assert(!/[\r\n]|ACK/.test(sent)&&(!pasted||sent.includes(pasted)),`${what}: the PTY received no Enter (${JSON.stringify(sent)})`);
+        await invoke('live_write',{id:s.id,generation:s.generation,data:'\u0015'});
+      }
+      const onTab=s=>el=>el===tab(s);
+      await heldEnterSendsNothing(sa,'switcher',ev=>sw.dispatchEvent(ev),()=>!$('live-switcher').open&&shown(a)&&tab(a)?.getAttribute('aria-selected')==='true',onTab(a));
+      const sb=(await snapshot()).find(x=>x.id===b.id);
+      await heldEnterSendsNothing(sb,'tab',ev=>{tab(b).focus();tab(b).dispatchEvent(ev);},()=>shown(b)&&ta(),onTab(b));
+      { // The session list: a row opened by Enter.
+        const list=$('live-side').hidden;if(list)$('live-roster-toggle').click();
+        const row=s=>$('live-roster').querySelector(`[data-session="${s.id}"]`);
+        await heldEnterSendsNothing(sa,'session-list row',ev=>{row(a).focus();row(a).dispatchEvent(ev);},()=>shown(a)&&tab(a)?.getAttribute('aria-selected')==='true',el=>el===row(a));
+        if(list)$('live-roster-toggle').click();
+      }
+      { // A prompt chip pastes its text at once; the held Enter must not submit it.
+        const chips=$('live-quick').hidden;if(chips)$('live-quick-toggle').click();
+        const chip=document.querySelector('#quick-buttons [data-quick=inbox]');
+        await heldEnterSendsNothing(sa,'prompt chip',ev=>{chip.focus();chip.dispatchEvent(ev);},async f=>(await output(sa)).slice(f).includes('Review the shared inbox'),el=>el===chip,'Review the shared inbox');
+        if(chips)$('live-quick-toggle').click();
+      }
+    }
+    { // A narrow terminal column hides the bar's copy buttons; the ⋯ menu then offers copy last 100 lines and copy all.
+      const panel=document.querySelector('#live .live-terminal-panel'),tools=document.querySelector('#live .live-bar .term-tools'),item=$('live-more-copy-all');
+      const seen=el=>getComputedStyle(el).display!=='none'&&el.getBoundingClientRect().width>0;
+      $('live-more').click();assert(!seen(item)&&!seen($('live-more-copy-last')),'at full width the ⋯ menu does not repeat the copy buttons');$('live-more').click();
+      panel.style.maxWidth='520px';
+      try{
+        await until(()=>!seen(tools),'at 520 px the bar hides its copy buttons');
+        $('live-more').click();
+        assert(seen(item)&&seen($('live-more-copy-last'))&&!item.disabled&&!$('live-more-copy-last').disabled,'at 520 px the ⋯ menu offers copy last 100 lines and copy all output');
+        $('term-note').textContent='';item.click();
+        await until(()=>/Copied all output|Could not copy|no output/.test($('term-note').textContent)&&$('live-more-panel').hidden,'copy all from the ⋯ menu answers in words and closes the menu');
+      }finally{panel.style.maxWidth='';}
+    }
     tab(a).focus();tab(a).dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
     await until(()=>shown(b)&&document.activeElement?.dataset?.tab===b.id,'arrow keys move between tabs and keep focus in the strip');
   }
@@ -260,6 +347,7 @@
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
     if(TEST_LAYOUT){const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:TEST_THEME},p.revision);await until(()=>document.documentElement.dataset.theme===TEST_THEME,'Niri fixture theme applied');}
     $('show-live').click();assert(!$('live').hidden&&$('deck').hidden,'live view distinct from simulated chats');
+    assert(!$('live-setup').open&&$('live-more-panel').hidden,'the New session drop-down and the session menu start closed');
     assert(document.querySelector('.demo-note').hidden&&document.querySelector('.demo-pill').textContent==='LOCAL CLI SESSIONS','live view has no simulated-session claim');
     for(const provider of ['claude','codex']){
       $('live-provider').value=provider;$('live-provider').dispatchEvent(new Event('change'));
@@ -316,12 +404,13 @@
         assert((await output(s)).includes(`PROJECT ${s.project_dir.split('/').pop()} MODE ${s.provider==='codex'?'resume':'--session-id'}`),'correct cwd and new ID arguments');
         await until(()=>$('live-terminal').textContent.includes('FIXTURE READY'),'xterm renders process output');
         assert(!window.terminalPwned&&!$('live-terminal').querySelector('script'),'terminal output remains inert');
-        $('live-quick').open=true;document.querySelector('[data-quick=inbox]').click();
+        if($('live-quick').hidden)$('live-quick-toggle').click();assert(!$('live-quick').hidden,'the prompt chips open from the session bar');
+        document.querySelector('[data-quick=inbox]').click();
         $('live-filter').value=s.provider==='claude'?'codex':'claude';$('live-filter').dispatchEvent(new Event('change'));
         assert($('live-identity').textContent.includes(s.id),'provider filter does not retarget selected session');
         await until(async()=>(await output(s)).includes('Review the shared inbox'),'quick prompt pasted to original coordinator');
         assert(!(await output(s)).includes('ACK Review the shared inbox'),'quick prompt does not add Enter');
-        $('live-filter').value='';$('live-filter').dispatchEvent(new Event('change'));$('live-quick').open=false;
+        $('live-filter').value='';$('live-filter').dispatchEvent(new Event('change'));$('live-quick-toggle').click();assert($('live-quick').hidden,'the prompt chips close again');
         if(s.provider==='claude'){ // The Paste button (Ctrl+Shift+V shares its path) pastes one line and never its line ending.
           const clip=async text=>{const had=Object.getOwnPropertyDescriptor(navigator,'clipboard');Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>text,writeText:async()=>{}}});
             try{$('term-paste').click();await new Promise(r=>setTimeout(r,100));}finally{if(had)Object.defineProperty(navigator,'clipboard',had);else delete navigator.clipboard;}};
@@ -425,7 +514,7 @@
         assert(st.every(x=>x.state!=='needs_you'&&x.state!=='stopped'),'running fixtures that show no menu are never reported as needing you');}
       if(!TEST_LAYOUT){await tabChecks(sessions);await usageChecks();await terminalPreferenceChecks(sessions);await boardChecks(sessions);}
       await select(sessions.find(s=>s.provider==='codex'));
-      if(!TEST_LAYOUT){$('live-quick').open=true;document.scrollingElement.scrollTop=0;}
+      if(!TEST_LAYOUT){$('live-quick').hidden=false;document.scrollingElement.scrollTop=0;}
       report('phase','live-first-preview');
     }else{
       assert(sessions.length===2&&sessions.every(s=>s.attempted&&s.status!=='running'),'metadata restored without relaunch');
@@ -437,6 +526,13 @@
         assert(/Nothing was restarted/.test($('live-resume').textContent),'resume panel says nothing was restarted');
         assert(!$('live-resume-all').disabled,'resume all works for one or more');
         report('check','resume panel shown for '+intr.length);
+        if(!TEST_LAYOUT){ // Saved sessions not running is the usual state after a restart: the panel stays one line and the terminal keeps 85%.
+          const p=$('live-resume').getBoundingClientRect(),t=$('live-terminal').getBoundingClientRect();
+          const chrome=()=>[...document.querySelectorAll('#live-resume,#live-tabbar,#live-toolbar,#live-quick,.live-msgs>*')].map(e=>`${e.id||e.className}=${Math.round(e.getBoundingClientRect().height)}`).join(' ')+` top=${Math.round($('live').getBoundingClientRect().top)}`;
+          assert(p.height<=34,`the resume panel stays one line (${Math.round(p.height)} px)`);
+          assert(t.height>=0.85*window.innerHeight,`with the resume panel shown the terminal still fills at least 85% of the window (${Math.round(t.height)} of ${window.innerHeight} px; chrome ${chrome()})`);
+          const all=$('live-resume-all').getBoundingClientRect();assert(all.width>0&&all.right<=p.right+1,'Resume all stays visible in the one-line panel');
+        }
       }
       AppNav.navigate('board');
       await until(()=>sessions.every(s=>$('home-body').querySelector(`tr[data-id="${s.id}"]`)?.dataset.state==='stopped'),'the Board lists saved sessions as stopped after a restart');
@@ -458,6 +554,22 @@
         $('live-stop').click();await until(async()=>(await snapshot()).find(x=>x.id===s.id).status==='stopped','explicit stop');
       }
       if(!TEST_LAYOUT)await usageChecks();
+      if(!TEST_LAYOUT){ // The open switcher redraws when the roster changes, and its highlight follows the session through a reorder to Enter.
+        $('show-live').click();
+        const opts=()=>[...$('live-switch-list').querySelectorAll('[role=option]')],sw=$('live-switch-input');
+        assert((await snapshot()).every(x=>x.status!=='running'),'both saved sessions are stopped before the switcher reorder check');
+        $('live-switch').click();await until(()=>$('live-switcher').open&&opts().length===2,'the switcher lists both stopped sessions');
+        sw.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',bubbles:true,cancelable:true}));
+        const pick=opts()[1]?.dataset.session;assert(pick&&opts()[1].getAttribute('aria-selected')==='true','the second row is highlighted');
+        // Started outside the switcher while it stays open: working ranks above stopped, so the highlighted session moves to the top.
+        await invoke('live_start',{id:pick});
+        await until(()=>opts()[0]?.dataset.session===pick&&opts()[0].getAttribute('aria-selected')==='true'&&opts()[1]?.getAttribute('aria-selected')==='false'&&/working|starting/.test(opts()[0].querySelector('.live-row-state').textContent),'the open switcher redraws when a session starts; the highlight moves with that session to the top row');
+        const enter=type=>new KeyboardEvent(type,{key:'Enter',code:'Enter',bubbles:true,cancelable:true});
+        sw.dispatchEvent(enter('keydown'));(document.activeElement||document.body).dispatchEvent(enter('keyup'));
+        await until(()=>!$('live-switcher').open&&$('live-identity').textContent.includes(pick),'Enter after the reorder opens the highlighted session');
+        const s=(await snapshot()).find(x=>x.id===pick);await until(async()=>(await output(s)).includes('FIXTURE READY'),'reordered session ready');
+        await invoke('live_stop',{id:s.id,generation:s.generation});await until(async()=>(await snapshot()).find(x=>x.id===pick).status==='stopped','stopped again after the reorder check');
+      }
       {
         // Follow: /resume inside the CLI writes another transcript in the same folder; the running session switches to it, and the next start resumes it.
         const c=(await snapshot()).find(x=>x.provider==='claude'),old=c.provider_session_id;

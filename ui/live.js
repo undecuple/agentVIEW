@@ -46,22 +46,46 @@
   function openTab(id){if(okId(id)&&!tabs.includes(id)){tabs.push(id);saveTabs();}}
   function closeTab(id){
     const i=tabs.indexOf(id);if(i<0)return;const s=sessions.find(x=>x.id===id);
-    const msg=s&&active(s)?`Tab closed. ${s.display_name||s.label} is still running; open it again from the list or the + menu.`:'';
+    const msg=s&&active(s)?`Tab closed. ${s.display_name||s.label} is still running; open it again from ▾ all or Ctrl+K.`:'';
     tabs.splice(i,1);saveTabs();
     if(selected===id){const next=tabs[Math.min(i,tabs.length-1)];if(next)select(next);else{selected=null;render();}}else render();
     notice(msg);
   }
   function moveTab(id,d){const i=tabs.indexOf(id),j=i+d;if(i<0||j<0||j>=tabs.length)return;[tabs[i],tabs[j]]=[tabs[j],tabs[i]];saveTabs();render();}
+  // One status language for tabs, the list, the session bar and the switcher: a dot plus a word, never colour alone.
+  // These are process states only: a running session reads "working" (never "needs you", which only a state detector may say).
+  const STATES={running:['working','working'],bootstrapping:['working','starting'],stopped:['stopped','stopped'],registered:['stopped','not started'],interrupted:['stopped','interrupted'],bootstrap_unknown:['stuck','check setup']};
+  const RANK={needs:0,stuck:1,refused:1,working:2,idle:3,stopped:4};
+  function stateOf(s){
+    if(!s)return{cls:'stopped',word:'not started',rank:4};
+    if(s.status==='exited'){const bad=!!s.exit_info&&s.exit_info!=='exit 0';return{cls:bad?'refused':'stopped',word:bad?`ended, ${s.exit_info}`:'stopped',rank:bad?1:4};}
+    const [cls,word]=STATES[s.status]||['stopped',String(s.status||'unknown')];return{cls,word,rank:RANK[cls]};
+  }
+  const GLYPH={needs:'●',stuck:'●',working:'●',idle:'○',stopped:'○',refused:'✕'};
+  function dotEl(st){const d=document.createElement('span');d.className=`dot st-${st.cls}`;d.setAttribute('aria-hidden','true');if(st.cls==='refused')d.textContent='✕';return d;}
+  // Short name: the label the person set (not the project title). A suffix every label shares ("-coord") is left out.
+  function sharedSuffix(){const ls=sessions.map(s=>s.label||'');if(ls.length<2)return '';const m=ls[0].match(/[-_ ][^-_ ]+$/);if(!m)return '';return ls.every(l=>l.endsWith(m[0])&&l.length>m[0].length)?m[0]:'';}
+  const shortOf=(s,cut)=>{const l=s.label||s.display_name||s.id;return cut&&l.endsWith(cut)?l.slice(0,-cut.length):l;};
+  let shownTab=null;
+  // Enter or Space on a control that opens a session or types into it (a tab, a session-list row, a prompt chip): held, see hold() below.
+  const activates=e=>(e.key==='Enter'||e.key===' ')&&!e.altKey&&!e.ctrlKey&&!e.metaKey;
+  function keyOpen(e,el,fn){if(!activates(e))return false;e.preventDefault();if(!e.repeat){hold(e.code||e.key,el);fn();}return true;}
+  // A modal (the switcher, a page jump, a confirmation) owns the keyboard: page and tab shortcuts do nothing behind it.
+  const modalOpen=()=>!!document.querySelector('dialog[open]');
+  function activeInView(){const on=$('live-tabs').querySelector('[aria-selected=true]');if(on&&!$('live').hidden)on.scrollIntoView({block:'nearest',inline:'nearest'});}
   function renderTabs(){
-    const strip=$('live-tabs'),add=$('live-tab-add');strip.replaceChildren();
+    // Rebuilding empties the strip, which would reset its scroll position: keep it.
+    const strip=$('live-tabs'),add=$('live-tab-add'),scrolled=strip.scrollLeft;strip.replaceChildren();
     if(tabsLoaded){const before=tabs.length;tabs=tabs.filter(id=>sessions.some(s=>s.id===id));if(tabs.length!==before)saveTabs();}
     if(selected&&!tabs.includes(selected))openTab(selected);
+    const cut=sharedSuffix();
     tabs.forEach((id,i)=>{
-      const s=sessions.find(x=>x.id===id);if(!s)return;const name=s.display_name||s.label,run=active(s);
-      const tab=document.createElement('div');tab.className='live-tab';tab.setAttribute('role','tab');tab.dataset.tab=id;
+      const s=sessions.find(x=>x.id===id);if(!s)return;const name=shortOf(s,cut),run=active(s),st=stateOf(s);
+      const tab=document.createElement('div');tab.className='live-tab';tab.setAttribute('role','tab');tab.dataset.tab=id;tab.dataset.state=st.cls;
       tab.setAttribute('aria-selected',String(id===selected));tab.setAttribute('aria-controls','live-terminal');tab.tabIndex=id===selected?0:-1;
-      tab.title=`${name} · ${s.status}${i<9?` · Alt+${i+1}`:''}`;
-      const dot=document.createElement('span');dot.className='dot '+String(s.status).replace(/[^a-z-]/g,'');dot.setAttribute('aria-hidden','true');
+      tab.setAttribute('aria-label',`${name}, ${st.word}`);
+      tab.title=`${s.display_name||s.label} · ${st.word}${i<9?` · Alt+${i+1}`:''}`;
+      const dot=dotEl(st);
       const label=document.createElement('span');label.className='live-tab-name';label.textContent=name;
       const x=document.createElement('button');x.type='button';x.className='live-tab-close';x.tabIndex=-1;x.textContent='×';
       x.setAttribute('aria-label',run?`Close tab ${name} (the session keeps running)`:`Close tab ${name}`);
@@ -74,17 +98,21 @@
         const k=tabs.indexOf(id);let j=-1;
         if(e.key==='ArrowRight')j=(k+1)%tabs.length;else if(e.key==='ArrowLeft')j=(k-1+tabs.length)%tabs.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;
         else if(e.key==='Delete'){e.preventDefault();closeTab(id);$('live-tabs').querySelector('[aria-selected=true]')?.focus();return;}
-        else if(e.key==='Enter'||e.key===' '){e.preventDefault();select(id);return;}
+        else if(keyOpen(e,tab,()=>select(id)))return;
         if(j>=0){e.preventDefault();select(tabs[j],true);}
       };
       const r=refusals.get(id);let mark=null;
       if(r){mark=document.createElement('span');mark.className='live-tab-refused';mark.textContent='!';mark.title=`Not resumed: ${r.reason}`;mark.setAttribute('aria-label',`Not resumed: ${r.reason}`);tab.title+=` · Not resumed: ${r.reason}`;}
       tab.append(...[dot,label,mark,x].filter(Boolean));strip.append(tab);
     });
-    const closed=sessions.filter(s=>!tabs.includes(s.id));add.replaceChildren();
-    const head=document.createElement('option');head.value='';head.textContent='+';add.append(head);
-    for(const s of closed){const o=document.createElement('option');o.value=s.id;o.textContent=`${s.display_name||s.label} · ${s.status}`;add.append(o);}
-    add.value='';add.disabled=!closed.length;add.title=closed.length?'Open a session in a new tab':'Every registered session has a tab';
+    strip.scrollLeft=scrolled;
+    // Keep the active tab in view when the selection changes (not on every refresh, so a strip scrolled by hand stays put).
+    if(selected!==shownTab){shownTab=selected;requestAnimationFrame(activeInView);}
+    // ▾ lists every session with its state; picking one opens (or switches to) its tab.
+    add.replaceChildren();
+    const head=document.createElement('option');head.value='';head.textContent=`▾ all ${sessions.length}`;add.append(head);
+    for(const s of sessions){const st=stateOf(s),o=document.createElement('option');o.value=s.id;o.textContent=`${GLYPH[st.cls]} ${shortOf(s,cut)} · ${st.word}${tabs.includes(s.id)?'':' · no tab'}`;o.title=s.display_name||s.label;add.append(o);}
+    add.value='';add.disabled=!sessions.length;
   }
   function renderResume(){
     const box=$('live-resume'),list=sessions.filter(resumable);
@@ -157,22 +185,28 @@
   }
   function render(){
     renderOutcome();renderResume();renderTabs();
-    const roster=$('live-roster');roster.replaceChildren();
+    // The session list (hidden unless the person turns it on): one line per session, the same dot and word as the tabs.
+    const roster=$('live-roster');roster.replaceChildren();const cut=sharedSuffix();
     for(const s of sessions.filter(s=>!$('live-filter').value||s.provider===$('live-filter').value)){
-      const button=document.createElement('button');button.type='button';button.className='live-session';button.dataset.session=s.id;button.setAttribute('aria-pressed',String(selected===s.id));
-      const dot=document.createElement('span');dot.className='dot '+String(s.status).replace(/[^a-z-]/g,'');dot.setAttribute('aria-hidden','true');
-      const name=document.createElement('strong');name.append(dot,document.createTextNode(s.display_name||s.label));
-      const state=document.createElement('small');const chip=document.createElement('span');chip.className='chip';chip.textContent=providerName(s.provider);state.append(chip,document.createTextNode(` ${s.status}`));
-      button.append(name,state);button.onclick=()=>select(s.id);roster.append(button);
+      const st=stateOf(s),button=document.createElement('button');button.type='button';button.className='live-session';button.dataset.session=s.id;button.setAttribute('aria-pressed',String(selected===s.id));
+      button.title=`${s.display_name||s.label} · ${providerName(s.provider)} · ${st.word}`;
+      const name=document.createElement('span');name.className='live-row-name';name.textContent=shortOf(s,cut);
+      const state=document.createElement('span');state.className='live-row-state';state.textContent=st.word;
+      button.append(dotEl(st),name,state);button.onclick=()=>select(s.id);button.onkeydown=e=>keyOpen(e,button,()=>select(s.id));roster.append(button);
     }
-    const s=current();
-    $('live-name').textContent=s?(s.display_name||s.label):'Select a registered project';
+    const s=current(),st=stateOf(s);
+    $('live-name').textContent=s?(s.display_name||s.label):'Select a registered project';$('live-name').title=s?s.project_dir:'';
+    $('live-dot').className=`dot st-${st.cls}`;$('live-dot').textContent=st.cls==='refused'?'✕':'';
+    $('live-kind').textContent=s?`· ${providerName(s.provider)}`:'';$('live-rc-badge').hidden=!(s&&s.remote_control);
     $('live-project').textContent=s?s.project_dir:'';$('live-project').title=s?s.project_dir:'';
     $('live-identity').textContent=s?`${s.project_dir} · App ${s.id} · Provider ${s.provider_session_id||'not established'}${(f=>f&&f.how!=='undo'&&f.new_id===s.provider_session_id?` · followed from ${f.old_id} at ${f.at} (${f.how})`:'')(follows.get(s.id)?.followed)} · ${s.version} · ${s.executable}`:'Session IDs and launch recipes are saved. Terminal content is kept in memory only.';
     $('live-start').textContent=s&&!tools.has(s.provider)?`Inspect ${providerName(s.provider)} first`:s&&(s.attempted||s.bootstrap_attempted)&&!s.provider_session_id?'Identity needs review':s&&s.attempted?'Resume saved ID':'Start new session';
     $('live-start').disabled=busy||!s||active(s)||!tools.has(s.provider)||((s.attempted||s.bootstrap_attempted)&&!s.provider_session_id);$('live-stop').disabled=busy||!active(s);
-    $('live-hint').textContent=!s?'Select or register a project to start a session.':active(s)?'Running. Use Stop process to end it.':!tools.has(s.provider)?`Press "Inspect ${providerName(s.provider)} CLI" in Provider & project setup first.`:((s.attempted||s.bootstrap_attempted)&&!s.provider_session_id)?'This session needs its saved identity reviewed before it can resume.':'';
-    $('live-state').textContent=s?s.status:'Not started';$('live-state').dataset.state=s?s.status:'';
+    // Start only shows while the session is not running; Stop always shows.
+    $('live-start').hidden=!!s&&active(s);
+    $('live-more-resume').disabled=$('live-start').disabled||!s.attempted;
+    $('live-hint').textContent=!s?(sessions.length?'Select a session tab.':'No sessions yet. Press + to register a project.'):active(s)?'':!tools.has(s.provider)?`Inspect ${providerName(s.provider)} first: + opens New session.`:((s.attempted||s.bootstrap_attempted)&&!s.provider_session_id)?'This session needs its saved identity reviewed before it can resume.':'';
+    $('live-state').textContent=s?`· ${st.word}`:'Not started';$('live-state').dataset.state=s?st.cls:'';
     {const b=$('live-banner');let m='';
       if(s&&s.status==='exited')m=`This session ended${s.exit_info?' ('+s.exit_info+')':''}${s.exit_at?' at '+new Date(s.exit_at).toLocaleTimeString():''}. Nothing was resent. Start it to resume the saved conversation.`;
       else if(s&&s.status==='interrupted')m='This session was running when the app last closed. Nothing was resent. Start it to resume.';
@@ -186,12 +220,13 @@
   }
   function renderExtra(s){
     const stopped=!!s&&!active(s)&&!busy,claude=!!s&&s.provider==='claude';
-    $('live-extra').hidden=!s;
-    if(removeFor!==(s?s.id:null)){removeFor=s?s.id:null;removeUi(false);}
+    $('live-more').disabled=!s;if(!s)morePanel(false);
+    if(removeFor!==(s?s.id:null)){removeFor=s?s.id:null;removeUi(false);confirming=false;}
+    $('live-remote-note').hidden=!confirming;
     if(document.activeElement!==$('live-rename'))$('live-rename').value=s?s.label:'';
     $('live-rename').disabled=!stopped;$('live-rename-save').disabled=!stopped;
     $('live-remove').disabled=!stopped;
-    for(const id of ['term-copy-sel','term-copy-last','term-copy-all'])$(id).disabled=!s;$('term-paste').disabled=!s||!active(s);
+    for(const id of ['term-copy-sel','term-copy-last','term-copy-all','live-more-copy-last','live-more-copy-all'])$(id).disabled=!s;$('term-paste').disabled=!s||!active(s);
     $('live-remote').hidden=!claude;
     if(!claude)return;
     const on=!!s.remote_control;
@@ -240,26 +275,41 @@
     });
     return t;
   }
-  // A key that opened a session from another page (Enter on a Board row, Ctrl+Shift+J) may still be held down. Until that
-  // key's keyup the focus stays on the session's tab, never the terminal, and every repeat of it is dropped, so a held key
-  // cannot reach the CLI as input (a repeated Enter would answer a waiting permission menu). The keyup then moves the
-  // focus into the terminal, unless the person has moved the focus to another control on the Sessions page meanwhile. A
-  // window blur ends the hold and leaves the focus where it is.
-  let held=null,heldFocus=false;
-  function hold(code){held=typeof code==='string'&&code?code:null;heldFocus=false;}
-  window.addEventListener('keydown',ev=>{if(held&&(ev.repeat||ev.code===held)){ev.preventDefault();ev.stopImmediatePropagation();}},true);
+  // A key that opens a session or pastes into it may still be held down: Enter on a Board row, a tab, a session-list row, a
+  // prompt chip or in the switcher, Ctrl+Shift+J, or Enter (Space on a button) on any other control of the Sessions page.
+  // Until that key's keyup the focus stays on the control (or the session's tab, when the control was redrawn or is on
+  // another page), never the terminal, and every repeat is dropped, so a held key cannot reach the CLI as input (a
+  // repeated Enter would answer a waiting permission menu or submit a pasted prompt). The keyup then moves the focus into
+  // the terminal, unless the person has moved the focus to another control meanwhile. A window blur ends the hold and
+  // leaves the focus where it is.
+  let held=null,heldFocus=false,heldEl=null;
+  function hold(code,el){held=typeof code==='string'&&code?code:null;heldFocus=false;heldEl=held?(el||document.activeElement):null;}
+  window.addEventListener('keydown',ev=>{
+    if(held){if(ev.repeat||ev.code===held){ev.preventDefault();ev.stopImmediatePropagation();}return;}
+    const t=ev.target;if(ev.repeat||!ev.code||!activates(ev)||!t?.closest||!t.closest('#live')||t.closest('.xterm,#live-terminal'))return;
+    if(ev.key==='Enter'||t.closest('button,[role=tab],summary'))hold(ev.code,t);
+  },true);
+  // Where the focus waits while a key is held: the control itself, its redrawn session-list row, or the session's tab.
+  function deferFocus(){
+    heldFocus=true;const a=document.activeElement;
+    if(a&&a===heldEl&&a.isConnected&&$('live').contains(a)&&!a.closest('.xterm,#live-terminal'))return;
+    const id=heldEl?.dataset?.session,back=(id&&$('live-roster').querySelector(`[data-session="${CSS.escape(id)}"]`))||$('live-tabs').querySelector('[aria-selected=true]');
+    heldEl=back||null;back?.focus();
+  }
+  // Every move of the focus into a terminal goes through here.
+  function focusTerm(t){if(held){deferFocus();return;}t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}
   window.addEventListener('keyup',ev=>{
-    if(!held||ev.code!==held)return;held=null;if(!heldFocus)return;heldFocus=false;
+    if(!held||ev.code!==held)return;held=null;const back=heldEl;heldEl=null;if(!heldFocus)return;heldFocus=false;
     const s=current(),tab=$('live-tabs').querySelector('[aria-selected=true]');
     const a=document.activeElement;
-    if(s&&!$('live').hidden&&(!a||a===tab||a===document.body||!$('live').contains(a))){const t=terminal(s);t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}
+    if(s&&!$('live').hidden&&(!a||a===back||a===tab||a===document.body||!$('live').contains(a)))focusTerm(terminal(s));
   },true);
-  window.addEventListener('blur',()=>{held=null;heldFocus=false;});
-  function select(id,focusTab){selected=id;openTab(id);notice('');render();const s=current();if(s){const t=terminal(s);$('live-tabs').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});if(focusTab||held){heldFocus=!focusTab&&!!held;$('live-tabs').querySelector('[aria-selected=true]')?.focus();}else{t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}}}
+  window.addEventListener('blur',()=>{held=null;heldFocus=false;heldEl=null;});
+  function select(id,focusTab){selected=id;openTab(id);recent=[id,...recent.filter(x=>x!==id)].slice(0,64);notice('');render();const s=current();if(s){const t=terminal(s);$('live-tabs').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});if(focusTab){heldFocus=false;$('live-tabs').querySelector('[aria-selected=true]')?.focus();}else focusTerm(t);}}
   // One roster read at a time; a caller that arrives meanwhile waits for the read already running.
   let inflight=null;
   function refresh(){return inflight||(inflight=refreshNow().finally(()=>{inflight=null;}));}
-  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=[...new Set([...(savedTabs??sessions.filter(active).map(s=>s.id)),...tabs])].filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();}catch(e){notice(String(e));}finally{refreshing=false;}}
+  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=[...new Set([...(savedTabs??sessions.filter(active).map(s=>s.id)),...tabs])].filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();if(!same&&$('live-switcher').open)swRender();}catch(e){notice(String(e));}finally{refreshing=false;}}
   function terminalTheme(){
     const css=getComputedStyle(document.documentElement),color=name=>css.getPropertyValue(name).trim();
     return {background:color('--bg'),foreground:color('--text'),cursor:color('--accent'),black:color('--surface'),red:color('--red'),green:color('--green'),yellow:color('--yellow'),blue:color('--accent'),magenta:color('--magenta'),cyan:color('--cyan'),white:color('--text'),brightBlack:color('--muted'),brightRed:color('--red'),brightGreen:color('--green'),brightYellow:color('--yellow'),brightBlue:color('--accent'),brightMagenta:color('--purple'),brightCyan:color('--cyan'),brightWhite:color('--text')};
@@ -334,7 +384,7 @@
   $('live-changes').addEventListener('toggle',()=>{clearInterval(chgTimer);chgTimer=null;if($('live-changes').open){loadChanges();chgTimer=setInterval(()=>{if(!document.hidden&&!$('live-changes').closest('[hidden]'))loadChanges();},10000);}});
   $('live-changes-reload').onclick=loadChanges;
   new MutationObserver(()=>{if(current()?.id!==chgFor){chgFor=current()?.id;loadChanges();}}).observe($('live-roster'),{childList:true,subtree:true,attributes:true});
-  $('live-start').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();notice(`Starting ${providerName(s.provider)}; waiting for native session setup. Closing cancels startup.`);try{const started=await invoke('live_start',{id:s.id});sessions=sessions.map(item=>item.id===s.id?started:item);$('live-setup').open=false;notice('Process launched. Follow native provider prompts; no prompt was sent automatically.');}catch(e){notice(`Launch failed: ${String(e)}`);await refresh();}finally{busy=false;render();if(current()?.id===s.id&&active(current())){const t=terminal(current());t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}}};
+  $('live-start').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();notice(`Starting ${providerName(s.provider)}; waiting for native session setup. Closing cancels startup.`);try{const started=await invoke('live_start',{id:s.id});sessions=sessions.map(item=>item.id===s.id?started:item);$('live-setup').open=false;notice('Process launched. Follow native provider prompts; no prompt was sent automatically.');}catch(e){notice(`Launch failed: ${String(e)}`);await refresh();}finally{busy=false;render();if(current()?.id===s.id&&active(current()))focusTerm(terminal(current()));}};
   $('live-stop').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();try{await invoke('live_stop',{id:s.id,generation:s.generation});await refresh();notice('Process stopped. Resume will use this saved ID; unsaved terminal input is not replayed.');}catch(e){notice(String(e));}finally{busy=false;render();}};
   async function copyText(text){
     try{await navigator.clipboard.writeText(text);return true;}catch{}
@@ -342,7 +392,7 @@
     let ok=false;try{ok=document.execCommand('copy');}catch{}t.remove();return ok;
   }
   let termNoteTimer=null;
-  function termNote(text){const n=$('term-note');n.textContent=text;clearTimeout(termNoteTimer);termNoteTimer=setTimeout(()=>{n.textContent='';},4000);}
+  function termNote(text){const n=$('term-note');n.textContent=text;clearTimeout(termNoteTimer);termNoteTimer=setTimeout(()=>{n.textContent='';},3000);}
   // The text of the terminal buffer; a line the terminal wrapped is joined back into one line so copied commands and paths stay whole.
   function bufferText(term,lastLines){
     const b=term.buffer.active,n=b.length,start=lastLines?Math.max(0,n-lastLines):0,out=[];
@@ -353,16 +403,16 @@
   async function copyWith(get,empty,done){
     const s=current();if(!s)return;const t=terminal(s);const text=get(t.term);
     if(!text){termNote(empty);return;}
-    termNote(await copyText(text)?done:'Could not copy. Select the text and press Ctrl+Shift+C.');t.term.focus();
+    termNote(await copyText(text)?done:'Could not copy. Select the text and press Ctrl+Shift+C.');focusTerm(t);
   }
   const copySelection=()=>copyWith(term=>term.hasSelection()?term.getSelection():'','Select some text in the terminal first.','Copied the selection.');
   async function pasteFromClipboard(){
     const s=current();if(!s||!active(s))return;const t=terminal(s);let text='';
-    try{text=await navigator.clipboard.readText();}catch{termNote('The clipboard cannot be read here. Press Ctrl+V inside the terminal instead.');t.term.focus();return;}
+    try{text=await navigator.clipboard.readText();}catch{termNote('The clipboard cannot be read here. Press Ctrl+V inside the terminal instead.');focusTerm(t);return;}
     // The toolbar and Ctrl+Shift+V paste one line and never its line ending: xterm turns a line break into Enter, which would send it.
     const one=clipLine(text);
-    if(one===null){termNote('Paste has several lines — paste in the terminal itself to send it');t.term.focus();return;}
-    if(one)t.term.paste(one);t.term.focus();
+    if(one===null){termNote('Paste has several lines — paste in the terminal itself to send it');focusTerm(t);return;}
+    if(one)t.term.paste(one);focusTerm(t);
   }
   // One trailing line break is dropped; text that still holds a line break or a control character (C0 except tab, DEL, C1, so no escape sequence either) gives null.
   function clipLine(text){const one=text.replace(/(\r\n|\n|\r)$/,'');return /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/.test(one)?null:one;}
@@ -370,19 +420,25 @@
   $('term-copy-last').onclick=()=>copyWith(term=>bufferText(term,100),'There is no output yet.','Copied the last 100 lines.');
   $('term-copy-all').onclick=()=>copyWith(term=>bufferText(term,0),'There is no output yet.','Copied all output kept in the terminal.');
   $('term-paste').onclick=pasteFromClipboard;
+  // At a narrow width the bar hides its copy buttons; the ⋯ menu then offers the two that have no key (CSS shows them).
+  $('live-more-copy-last').onclick=()=>{morePanel(false);$('term-copy-last').click();};
+  $('live-more-copy-all').onclick=()=>{morePanel(false);$('term-copy-all').click();};
   try{$('term-copy-on-select').checked=localStorage.getItem('agentview.copyOnSelect')==='1';}catch{}
   $('term-copy-on-select').onchange=()=>{try{localStorage.setItem('agentview.copyOnSelect',$('term-copy-on-select').checked?'1':'0');}catch{}};
   function pastePrompt(text){
     const s=current();if(!active(s)||busy){notice('Select a running coordinator first.');return;}
     if(!text.trim()||text.length>4000||/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2060\u2028-\u202e\u2066-\u2069\ufeff]/.test(text)){notice('Use a single-line prompt without control characters.');return;}
-    const t=terminal(s);t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});t.term.paste(text);
+    const t=terminal(s);focusTerm(t);t.term.paste(text);
     notice(`Pasted into ${providerName(s.provider)} · ${s.label}. Review it in the native prompt; Enter was not added.`);
   }
-  $('quick-buttons').onclick=e=>{const button=e.target.closest('[data-quick]');if(button){const p=AppPrefs.current?.quick_prompts.find(p=>p.id===button.dataset.quick);if(p)pastePrompt(p.prompt);}};
+  const quick=button=>{const p=AppPrefs.current?.quick_prompts.find(p=>p.id===button.dataset.quick);if(p)pastePrompt(p.prompt);};
+  $('quick-buttons').onclick=e=>{const button=e.target.closest('[data-quick]');if(button)quick(button);};
+  // A chip opened by a key pastes at once; the focus stays on the chip until that key is released (hold), so a held Enter cannot submit the text.
+  $('quick-buttons').onkeydown=e=>{const button=e.target.closest('[data-quick]');if(button&&!button.disabled)keyOpen(e,button,()=>quick(button));};
   $('live-paste-custom').onclick=()=>pastePrompt($('live-custom').value);
   const mutate=async(command,args,done)=>{if(busy)return;busy=true;mutation++;try{const next=await invoke(command,args);sessions=sessions.map(x=>x.id===next.id?next:x);rosterSig='';notice(done);}catch(e){notice(String(e));}finally{busy=false;confirming=false;render();}};
   $('live-rename-form').onsubmit=e=>{e.preventDefault();const s=current();if(s)mutate('live_rename',{id:s.id,label:$('live-rename').value},'Renamed. Claude Code shows the new name the next time the session starts.');};
-  function removeUi(on){$('live-remove').hidden=on;$('live-remove-confirm').hidden=!on;$('live-remove-cancel').hidden=!on;}
+  function removeUi(on){$('live-remove').hidden=on;$('live-remove-note').hidden=!on;$('live-remove-confirm').hidden=!on;$('live-remove-cancel').hidden=!on;}
   $('live-remove').onclick=()=>{const s=current();if(!s)return;$('live-remove-confirm').textContent=`Confirm: remove ${s.label||'this project'} from this app`;removeUi(true);};
   $('live-remove-cancel').onclick=()=>removeUi(false);
   $('live-remove-confirm').onclick=async()=>{
@@ -391,13 +447,91 @@
       sessions=sessions.filter(x=>x.id!==s.id);selected=sessions.length?sessions[0].id:null;rosterSig='';notice(`Removed ${s.label||'the project'} from this app. Your project folder and its history were not touched.`);}
     catch(e){notice(String(e));}
     finally{busy=false;removeUi(false);render();}};
-  $('live-remote-enable').onclick=()=>{confirming=true;$('live-remote-enable').hidden=true;$('live-remote-confirm').hidden=false;$('live-remote-cancel').hidden=false;};
+  $('live-remote-enable').onclick=()=>{confirming=true;$('live-remote-enable').hidden=true;$('live-remote-note').hidden=false;$('live-remote-confirm').hidden=false;$('live-remote-cancel').hidden=false;};
   $('live-remote-cancel').onclick=()=>{confirming=false;render();};
   $('live-remote-confirm').onclick=()=>{const s=current();if(s)mutate('live_set_remote',{id:s.id,enabled:true},'Remote Control will be on the next time this session starts.');};
   $('live-remote-disable').onclick=()=>{const s=current();if(s)mutate('live_set_remote',{id:s.id,enabled:false},'Remote Control is off for the next start.');};
+  // Terminal-first layout: everything that is not the terminal is one line, a closed drop-down or a toggle.
+  // Per-viewer conveniences in localStorage (may be unavailable; the defaults then apply): the session list and the prompt chips.
+  const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch{}return null;};
+  function morePanel(on){$('live-more-panel').hidden=!on;$('live-more').setAttribute('aria-expanded',String(on));if(!on)removeUi(false);}
+  $('live-more').onclick=()=>{const on=$('live-more-panel').hidden;morePanel(on);if(on){$('live-setup').open=false;$('live-more-panel').querySelector('button:not(:disabled):not([hidden]),input:not(:disabled)')?.focus();}};
+  $('live-more-resume').onclick=()=>{morePanel(false);$('live-start').click();};
+  function showRoster(on){$('live-side').hidden=!on;$('live-layout').dataset.roster=on?'on':'off';const b=$('live-roster-toggle');b.setAttribute('aria-pressed',String(on));b.title=on?'Hide the session list':'Show the session list beside the terminal';}
+  showRoster(pref('agentview.liveRoster')==='on');
+  $('live-roster-toggle').onclick=()=>{const on=$('live-side').hidden;showRoster(on);pref('agentview.liveRoster',on?'on':'off');};
+  function showQuick(on){$('live-quick').hidden=!on;$('live-quick-toggle').setAttribute('aria-expanded',String(on));}
+  showQuick(pref('agentview.liveQuick')==='on');
+  $('live-quick-toggle').onclick=()=>{const on=$('live-quick').hidden;showQuick(on);pref('agentview.liveQuick',on?'on':'off');};
+  $('live-setup').addEventListener('toggle',()=>{if($('live-setup').open){morePanel(false);if(!tools.size)$('live-probe').focus();else $('live-label').focus();}});
+  // A click outside the New session panel or the ⋯ menu closes it; Esc does too (not inside the terminal, where Esc belongs to the CLI).
+  document.addEventListener('pointerdown',e=>{
+    if($('live').hidden)return;
+    if($('live-setup').open&&!$('live-setup').contains(e.target)&&!e.target.closest?.('dialog'))$('live-setup').open=false;
+    if(!$('live-more-panel').hidden&&!$('live-more-panel').contains(e.target)&&e.target!==$('live-more'))morePanel(false);
+  });
+  document.addEventListener('keydown',e=>{
+    // Focus inside an open <details> (the drop-down itself, Changes, templates): the page-wide Esc handler closes that one layer.
+    if($('live').hidden||e.key!=='Escape'||e.target.closest?.('.xterm,dialog,details[open]'))return;
+    if(!$('live-more-panel').hidden){morePanel(false);$('live-more').focus();}
+    else if($('live-setup').open){$('live-setup').open=false;$('live-setup').querySelector('summary').focus();}
+  });
+  // The Live page fills the window below its own top: the terminal takes whatever the one-line bars leave.
+  function sizeLive(){if($('live').hidden)return;const top=Math.max(0,Math.round($('live').getBoundingClientRect().top+window.scrollY));$('live').style.setProperty('--live-top',`${top}px`);}
+  window.addEventListener('resize',sizeLive);AppNav.onShow('sessions',()=>requestAnimationFrame(sizeLive));
+  new ResizeObserver(sizeLive).observe(document.querySelector('main'));
   new ResizeObserver(()=>{const s=current();if(s)fit(terminal(s),s);}).observe($('live-terminal'));
+  // Quick switcher: Ctrl+K anywhere except inside a terminal (there Ctrl+K belongs to the CLI) and the Notes page (its own page jump).
+  // Lists sessions by name with their state; typing filters, Up/Down move, Enter opens that session's tab, Esc closes. Never sends input.
+  // The highlight follows a session, not a row: a state change that reorders the list keeps the same session highlighted.
+  let recent=[],swItems=[],swAt=0,swId=null,swBack=null;
+  const swDialog=$('live-switcher'),swInput=$('live-switch-input'),swList=$('live-switch-list');
+  function swRender(){
+    const q=swInput.value.trim().toLowerCase(),cut=sharedSuffix();
+    // Matches the short name, then the project folder; not the shared suffix or the provider, which every row has.
+    swItems=sessions.map(s=>{const st=stateOf(s),name=shortOf(s,cut),full=s.display_name||s.label||'',at=name.toLowerCase().indexOf(q),dir=String(s.project_dir||'').split('/').pop().toLowerCase();
+      return{s,st,name,full,at,hit:!q||at>=0||dir.includes(q)};}).filter(x=>x.hit)
+      .sort((a,b)=>a.st.rank-b.st.rank||((i=>i<0?1e9:i)(recent.indexOf(a.s.id))-(i=>i<0?1e9:i)(recent.indexOf(b.s.id))));
+    const keep=swItems.findIndex(x=>x.s.id===swId);swAt=keep>=0?keep:Math.min(swAt,Math.max(0,swItems.length-1));swId=swItems[swAt]?.s.id??null;swList.replaceChildren();
+    swItems.forEach((x,i)=>{
+      const li=document.createElement('li');li.id=`live-sw-${i}`;li.setAttribute('role','option');li.setAttribute('aria-selected',String(i===swAt));li.dataset.session=x.s.id;li.title=x.full;
+      const n=document.createElement('span');n.className='live-row-name';
+      if(q&&x.at>=0){const u=document.createElement('u');u.textContent=x.name.slice(x.at,x.at+q.length);n.append(x.name.slice(0,x.at),u,x.name.slice(x.at+q.length));}else n.textContent=x.name;
+      const w=document.createElement('span');w.className='live-row-state';w.textContent=x.st.word;
+      const k=document.createElement('span');k.className='live-row-kind';k.textContent=providerName(x.s.provider);
+      li.append(dotEl(x.st),n,w,k);li.onclick=()=>swOpen(i);swList.append(li);
+    });
+    if(!swItems.length){const li=document.createElement('li');li.className='muted';li.textContent=sessions.length?'No session matches.':'No sessions yet. Press + on the Sessions page to register one.';swList.append(li);}
+    swInput.setAttribute('aria-activedescendant',swItems.length?`live-sw-${swAt}`:'');
+    swList.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+  }
+  async function openSwitcher(){
+    if(swDialog.open)return;swBack=document.activeElement;swInput.value='';swAt=0;swId=null;
+    try{swDialog.showModal();}catch{return;}
+    swRender();swInput.focus();await refresh();if(swDialog.open)swRender();
+  }
+  function swOpen(i,e){
+    const x=swItems[i];if(!x)return;if(e?.type==='keydown')hold(e.code||e.key);swDialog.close();swBack=null;
+    if($('live').hidden)AppNav.navigate('sessions');
+    select(x.s.id);
+  }
+  swInput.addEventListener('input',()=>{swAt=0;swId=null;swRender();});
+  swInput.addEventListener('keydown',e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(swItems.length){swAt=(swAt+(e.key==='ArrowDown'?1:-1)+swItems.length)%swItems.length;swId=swItems[swAt].s.id;swRender();}}
+    else if(e.key==='Enter'){e.preventDefault();swOpen(swAt,e);}
+    else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();swDialog.close();}
+  });
+  swDialog.addEventListener('click',e=>{if(e.target===swDialog)swDialog.close();});
+  swDialog.addEventListener('close',()=>{if(swBack&&document.contains(swBack))swBack.focus?.();swBack=null;});
+  $('live-switch').onclick=openSwitcher;
+  document.addEventListener('keydown',e=>{
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.key.toLowerCase()!=='k')return;
+    if(e.target.closest?.('.xterm,#live-terminal')||!$('notes').hidden||document.querySelector('dialog[open]'))return;
+    e.preventDefault();openSwitcher();
+  });
   // The roster (and so every background tab's state) refreshes every 5 s; only the visible terminal polls faster (below).
-  setInterval(()=>{if(!document.hidden&&inspected&&!$('live').hidden&&!busy)refresh();},5000);
+  // An open switcher keeps reading too, on any page, and redraws when the roster changes (refreshNow).
+  setInterval(()=>{if(!document.hidden&&(swDialog.open||inspected&&!$('live').hidden)&&!busy)refresh();},5000);
   setInterval(()=>{if(!document.hidden&&inspected&&!busy)checkFollow();},5000);
   // Adaptive terminal poll: 120 ms while output flows, backing off to 1 s when idle; paused while the window is hidden.
   async function pollTerminal(){
@@ -415,7 +549,7 @@
   // taken before the terminal sees them; every other key reaches the terminal unchanged. Alt+1..9 jumps tabs only while the focus is in
   // the terminal or the tab strip; elsewhere it keeps opening sidebar pages.
   window.addEventListener('keydown',ev=>{
-    if($('live').hidden||ev.metaKey||!tabs.length)return;
+    if($('live').hidden||ev.metaKey||!tabs.length||modalOpen())return;
     const i=tabs.indexOf(selected);let handled=false;
     if(ev.ctrlKey&&!ev.altKey&&(ev.key==='PageUp'||ev.key==='PageDown')){
       const d=ev.key==='PageUp'?-1:1;handled=true;
@@ -425,6 +559,9 @@
     }
     if(handled){ev.preventDefault();ev.stopPropagation();}
   },true);
+  // A mouse wheel scrolls the tab strip sideways; when the strip changes width the active tab is brought back into view.
+  new ResizeObserver(()=>activeInView()).observe($('live-tabs'));
+  $('live-tabs').addEventListener('wheel',e=>{const t=$('live-tabs');if(t.scrollWidth>t.clientWidth&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){t.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
   $('live-tab-add').onchange=()=>{const id=$('live-tab-add').value;if(okId(id))select(id);};
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakePoll();});
   wakePoll=()=>{const s=current(),t=s&&terminals.get(`${s.id}:${s.generation}`);if(t)t.quiet=0;if(sleeper)sleeper();};
