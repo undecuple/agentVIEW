@@ -162,11 +162,19 @@ pub async fn live_activity(window:tauri::WebviewWindow,state:tauri::State<'_,Liv
 /// Per session: needs_you, working, idle, stuck, stopped or refused, since when and a short reason; for needs_you only,
 /// the question on screen as one redacted line of at most 80 characters. Read-only; when unsure the state is working,
 /// never needs_you. The hook files are read before the transcript cache is locked.
+/// Each row also carries the launch generation and process status of the roster it was read from, so the page can drop a
+/// row from an older read or an earlier launch that a newer roster read contradicts.
 #[tauri::command(async)]
-pub async fn live_states(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<super::attention::SessionState>,String>{
+pub async fn live_states(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<StateRow>,String>{
     super::authorized(&window)?;
     let list=probes(window,&state).await?;
-    tauri::async_runtime::spawn_blocking(move||{let hooks=super::attention::hook_lines();with_tails(|t|super::attention::states(&list,t,&hooks))}).await.map_err(|_| "State read failed")?
+    tauri::async_runtime::spawn_blocking(move||{let hooks=super::attention::hook_lines();with_tails(|t|state_rows(&list,super::attention::states(&list,t,&hooks)))}).await.map_err(|_| "State read failed")?
+}
+/// A live_states row with the roster fields it was read from.
+#[derive(Serialize)]
+pub struct StateRow{#[serde(flatten)] state:super::attention::SessionState,generation:String,status:String}
+fn state_rows(list:&[agent_app_sessions::Probe],rows:Vec<super::attention::SessionState>)->Vec<StateRow>{
+    rows.into_iter().filter_map(|state|{let s=&list.iter().find(|p|p.info.id==state.id)?.info;Some(StateRow{generation:s.generation.clone(),status:s.status.clone(),state})}).collect()
 }
 #[tauri::command]
 pub async fn live_stop_all(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<usize,String>{manager(window,&state,|m|m.stop_all()).await}
@@ -352,6 +360,8 @@ pub async fn saved_versions(window:tauri::WebviewWindow,state:&LiveState)->Resul
 }
 
 impl LiveState {
+    /// True once the window is closing (its title then carries the close status, which the page must not overwrite).
+    pub fn is_closing(&self)->bool{self.closing.load(Ordering::Acquire)}
     /// Running session count without waiting: None when the manager is busy or the workspace is closing; Some(0) when no session was ever used.
     pub fn peek_running(&self)->Option<usize>{
         if self.closing.load(Ordering::Acquire){return None;}

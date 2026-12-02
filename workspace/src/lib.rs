@@ -249,6 +249,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/terminal.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/terminal.css"))),
         "/prefs.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/prefs.js"))),
         "/live.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/live.js"))),
+        "/states.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/states.js"))),
         "/vendor/xterm.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/vendor/xterm.js"))),
         "/vendor/xterm.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/vendor/xterm.css"))),
         "/vendor/addon-fit.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/vendor/addon-fit.js"))),

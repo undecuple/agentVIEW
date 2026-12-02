@@ -52,17 +52,21 @@
     notice(msg);
   }
   function moveTab(id,d){const i=tabs.indexOf(id),j=i+d;if(i<0||j<0||j>=tabs.length)return;[tabs[i],tabs[j]]=[tabs[j],tabs[i]];saveTabs();render();}
-  // One status language for tabs, the list, the session bar and the switcher: a dot plus a word, never colour alone.
-  // These are process states only: a running session reads "working" (never "needs you", which only a state detector may say).
-  const STATES={running:['working','working'],bootstrapping:['working','starting'],stopped:['stopped','stopped'],registered:['stopped','not started'],interrupted:['stopped','interrupted'],bootstrap_unknown:['stuck','check setup']};
-  const RANK={needs:0,stuck:1,refused:1,working:2,idle:3,stopped:4};
+  // One status language for tabs, the list, the session bar and the switcher: a dot plus a word, never colour alone. The state
+  // is the Board's own (`live_states`, read once for all of them in states.js), so a tab and its Board row never disagree.
+  // Until the first read arrives a session shows its process state only: running reads "working", never "needs you".
+  // A state row is used only while it describes the roster's launch and process status (SS.matches): a row read before a
+  // start or a stop, or for an earlier launch, never overrides the newer roster; the process state shows until a fresh read.
+  const SS=window.AppStates;
+  const STATES={running:'working',bootstrapping:'working',launching:'working',stopped:'stopped',registered:'stopped',interrupted:'stopped',exited:'stopped',bootstrap_unknown:'refused',launch_failed:'refused'};
   function stateOf(s){
-    if(!s)return{cls:'stopped',word:'not started',rank:4};
-    if(s.status==='exited'){const bad=!!s.exit_info&&s.exit_info!=='exit 0';return{cls:bad?'refused':'stopped',word:bad?`ended, ${s.exit_info}`:'stopped',rank:bad?1:4};}
-    const [cls,word]=STATES[s.status]||['stopped',String(s.status||'unknown')];return{cls,word,rank:RANK[cls]};
+    if(!s)return{cls:'stopped',word:'not started',reason:'',idle:'',rank:4};
+    const r=SS.get(s.id);
+    if(SS.matches(r,s)){const cls=SS.NAME[r.state]?r.state:'working';return{cls,word:SS.word(r),reason:r.reason||'',idle:SS.idle(r),since:r.since,rank:SS.ORDER.indexOf(cls),fresh:SS.fresh(s.id)};}
+    const cls=STATES[s.status]||'stopped';return{cls,word:SS.NAME[cls],reason:'',idle:'',rank:SS.ORDER.indexOf(cls)};
   }
-  const GLYPH={needs:'●',stuck:'●',working:'●',idle:'○',stopped:'○',refused:'✕'};
-  function dotEl(st){const d=document.createElement('span');d.className=`dot st-${st.cls}`;d.setAttribute('aria-hidden','true');if(st.cls==='refused')d.textContent='✕';return d;}
+  const GLYPH=SS.DOT;
+  function dotEl(st){const d=document.createElement('span');d.className=`dot st-${st.cls}${st.fresh?' pulse':''}`;d.setAttribute('aria-hidden','true');if(st.cls==='refused')d.textContent='✕';return d;}
   // Short name: the label the person set (not the project title). A suffix every label shares ("-coord") is left out.
   function sharedSuffix(){const ls=sessions.map(s=>s.label||'');if(ls.length<2)return '';const m=ls[0].match(/[-_ ][^-_ ]+$/);if(!m)return '';return ls.every(l=>l.endsWith(m[0])&&l.length>m[0].length)?m[0]:'';}
   const shortOf=(s,cut)=>{const l=s.label||s.display_name||s.id;return cut&&l.endsWith(cut)?l.slice(0,-cut.length):l;};
@@ -73,9 +77,12 @@
   // A modal (the switcher, a page jump, a confirmation) owns the keyboard: page and tab shortcuts do nothing behind it.
   const modalOpen=()=>!!document.querySelector('dialog[open]');
   function activeInView(){const on=$('live-tabs').querySelector('[aria-selected=true]');if(on&&!$('live').hidden)on.scrollIntoView({block:'nearest',inline:'nearest'});}
+  function tabTitle(s,st,i){const r=refusals.get(s.id);return `${s.display_name||s.label} · ${st.word}${st.reason?` (${st.reason})`:''}${i<9?` · Alt+${i+1}`:''}${r?` · Not resumed: ${r.reason}`:''}`;}
+  const addText=(s,st,cut)=>`${GLYPH[st.cls]} ${shortOf(s,cut)} · ${st.word}${tabs.includes(s.id)?'':' · no tab'}`;
   function renderTabs(){
     // Rebuilding empties the strip, which would reset its scroll position: keep it.
-    const strip=$('live-tabs'),add=$('live-tab-add'),scrolled=strip.scrollLeft;strip.replaceChildren();
+    // A redraw keeps the keyboard focus on the tab that had it.
+    const strip=$('live-tabs'),add=$('live-tab-add'),scrolled=strip.scrollLeft,had=strip.contains(document.activeElement)?document.activeElement.closest('[data-tab]')?.dataset.tab:null;strip.replaceChildren();
     if(tabsLoaded){const before=tabs.length;tabs=tabs.filter(id=>sessions.some(s=>s.id===id));if(tabs.length!==before)saveTabs();}
     if(selected&&!tabs.includes(selected))openTab(selected);
     const cut=sharedSuffix();
@@ -83,8 +90,7 @@
       const s=sessions.find(x=>x.id===id);if(!s)return;const name=shortOf(s,cut),run=active(s),st=stateOf(s);
       const tab=document.createElement('div');tab.className='live-tab';tab.setAttribute('role','tab');tab.dataset.tab=id;tab.dataset.state=st.cls;
       tab.setAttribute('aria-selected',String(id===selected));tab.setAttribute('aria-controls','live-terminal');tab.tabIndex=id===selected?0:-1;
-      tab.setAttribute('aria-label',`${name}, ${st.word}`);
-      tab.title=`${s.display_name||s.label} · ${st.word}${i<9?` · Alt+${i+1}`:''}`;
+      tab.setAttribute('aria-label',`${name}, ${st.word}`);tab.title=tabTitle(s,st,i);
       const dot=dotEl(st);
       const label=document.createElement('span');label.className='live-tab-name';label.textContent=name;
       const x=document.createElement('button');x.type='button';x.className='live-tab-close';x.tabIndex=-1;x.textContent='×';
@@ -102,18 +108,34 @@
         if(j>=0){e.preventDefault();select(tabs[j],true);}
       };
       const r=refusals.get(id);let mark=null;
-      if(r){mark=document.createElement('span');mark.className='live-tab-refused';mark.textContent='!';mark.title=`Not resumed: ${r.reason}`;mark.setAttribute('aria-label',`Not resumed: ${r.reason}`);tab.title+=` · Not resumed: ${r.reason}`;}
+      if(r){mark=document.createElement('span');mark.className='live-tab-refused';mark.textContent='!';mark.title=`Not resumed: ${r.reason}`;mark.setAttribute('aria-label',`Not resumed: ${r.reason}`);}
       tab.append(...[dot,label,mark,x].filter(Boolean));strip.append(tab);
     });
     strip.scrollLeft=scrolled;
+    if(had)[...strip.children].find(t=>t.dataset.tab===had)?.focus({preventScroll:true});
     // Keep the active tab in view when the selection changes (not on every refresh, so a strip scrolled by hand stays put).
     if(selected!==shownTab){shownTab=selected;requestAnimationFrame(activeInView);}
     // ▾ lists every session with its state; picking one opens (or switches to) its tab.
+    // While the ▾ list has the focus (it may be open), its options are relabelled in place, never replaced.
+    const opts=[...add.options].slice(1);
+    if(document.activeElement===add&&opts.length===sessions.length&&opts.every((o,i)=>o.value===sessions[i].id)){opts.forEach((o,i)=>{const t=addText(sessions[i],stateOf(sessions[i]),cut);if(o.textContent!==t)o.textContent=t;});add.options[0].textContent=`▾ all ${sessions.length}`;add.disabled=!sessions.length;renderNeeds();return;}
     add.replaceChildren();
     const head=document.createElement('option');head.value='';head.textContent=`▾ all ${sessions.length}`;add.append(head);
-    for(const s of sessions){const st=stateOf(s),o=document.createElement('option');o.value=s.id;o.textContent=`${GLYPH[st.cls]} ${shortOf(s,cut)} · ${st.word}${tabs.includes(s.id)?'':' · no tab'}`;o.title=s.display_name||s.label;add.append(o);}
+    for(const s of sessions){const st=stateOf(s),o=document.createElement('option');o.value=s.id;o.textContent=addText(s,st,cut);o.title=s.display_name||s.label;add.append(o);}
     add.value='';add.disabled=!sessions.length;
+    renderNeeds();
   }
+  // "● N need you" at the left of the tab strip (amber, hidden at 0). Each click opens the next session that needs you, in
+  // the Board's order, after the one shown now; it only selects a tab.
+  function needing(){return SS.waiting().filter(r=>SS.matches(r,sessions.find(s=>s.id===r.id)));}
+  function renderNeeds(){
+    const n=needing().length,b=$('live-needs'),text=`${n} need you`;
+    b.hidden=!n;if($('live-needs-text').textContent!==text){$('live-needs-text').textContent=text;b.setAttribute('aria-label',`${text}: open the next one`);}
+  }
+  $('live-needs').onclick=()=>{const w=needing();if(!w.length)return;const i=w.findIndex(r=>r.id===selected);select(w[(i+1)%w.length].id);};
+  // Enter or Space on the pill is held like a tab's (keyOpen): the focus stays on the pill and every repeat is dropped until
+  // the key is released, so a held Enter cannot answer the permission menu of the session it opened.
+  $('live-needs').onkeydown=e=>keyOpen(e,$('live-needs'),()=>$('live-needs').click());
   function renderResume(){
     const box=$('live-resume'),list=sessions.filter(resumable);
     box.hidden=!list.length;if(!list.length){resumeAll=false;return;}
@@ -151,7 +173,7 @@
         openTab(s.id);notice(`${auto?'Resuming at startup':'Resuming'} ${i+1} of ${list.length}: ${s.display_name||s.label}…`);
         // The 30-session limit is the session manager's own check: live_start refuses with that reason, listed like any other.
         let why=precheck(s);
-        if(!why){try{const started=await startOrTimeout(s.id);sessions=sessions.map(x=>x.id===s.id?started:x);refusals.delete(s.id);ok++;continue;}catch(e){why=String(e);}}
+        if(!why){try{const started=await startOrTimeout(s.id);sessions=sessions.map(x=>x.id===s.id?started:x);SS.read(true);refusals.delete(s.id);ok++;continue;}catch(e){why=String(e);}}
         refusals.set(s.id,{reason:why,kind:refusalKind(why)});refused.push(s.id);
       }
     }catch(e){notice(`Resume stopped: ${String(e)}`);}
@@ -183,20 +205,46 @@
     }
     box.replaceChildren(head,ul);
   }
-  function render(){
-    renderOutcome();renderResume();renderTabs();
+  // Tabs, the session list and the bar's dot and word: everything that shows a state (a new state read redraws only these).
+  function renderStates(){
+    renderTabs();
     // The session list (hidden unless the person turns it on): one line per session, the same dot and word as the tabs.
-    const roster=$('live-roster');roster.replaceChildren();const cut=sharedSuffix();
+    const roster=$('live-roster'),hadRow=roster.contains(document.activeElement)?document.activeElement.dataset.session:null;roster.replaceChildren();const cut=sharedSuffix();
     for(const s of sessions.filter(s=>!$('live-filter').value||s.provider===$('live-filter').value)){
       const st=stateOf(s),button=document.createElement('button');button.type='button';button.className='live-session';button.dataset.session=s.id;button.setAttribute('aria-pressed',String(selected===s.id));
       button.title=`${s.display_name||s.label} · ${providerName(s.provider)} · ${st.word}`;
       const name=document.createElement('span');name.className='live-row-name';name.textContent=shortOf(s,cut);
       const state=document.createElement('span');state.className='live-row-state';state.textContent=st.word;
       button.append(dotEl(st),name,state);button.onclick=()=>select(s.id);button.onkeydown=e=>keyOpen(e,button,()=>select(s.id));roster.append(button);
+      if(s.id===hadRow)button.focus({preventScroll:true});
     }
+    renderBar();
+  }
+  function renderBar(){
     const s=current(),st=stateOf(s);
+    $('live-dot').className=`dot st-${st.cls}${st.fresh?' pulse':''}`;$('live-dot').textContent=st.cls==='refused'?'✕':'';
+    $('live-state').textContent=s?`· ${st.word}`:'Not started';$('live-state').dataset.state=s?st.cls:'';$('live-state').title=s&&st.reason?`${st.word}: ${st.reason}`:'';
+  }
+  // A state read that changes only states (an idle time ticking, a new word) patches the tabs, the ▾ list and the session
+  // list in place: rebuilding them every few seconds would drop the keyboard focus on a tab and replace the options of an
+  // open ▾ list. Anything else (tabs, names, the filter) falls back to a full redraw. Returns false when it cannot patch.
+  function patchStates(){
+    const strip=$('live-tabs'),add=$('live-tab-add'),roster=$('live-roster'),cut=sharedSuffix(),byId=new Map(sessions.map(s=>[s.id,s]));
+    const tabEls=[...strip.children],rows=[...roster.children],opts=[...add.options].slice(1);
+    const shown=sessions.filter(s=>!$('live-filter').value||s.provider===$('live-filter').value);
+    if((selected&&!tabs.includes(selected))||tabEls.length!==tabs.length||tabEls.some((t,i)=>t.dataset.tab!==tabs[i]||!byId.has(tabs[i])||t.querySelector('.live-tab-name')?.textContent!==shortOf(byId.get(tabs[i]),cut)))return false;
+    if(opts.length!==sessions.length||opts.some((o,i)=>o.value!==sessions[i].id))return false;
+    if(rows.length!==shown.length||rows.some((b,i)=>b.dataset.session!==shown[i].id||b.querySelector('.live-row-name')?.textContent!==shortOf(shown[i],cut)))return false;
+    const dot=(el,st)=>{const d=el.querySelector('.dot'),cls=`dot st-${st.cls}${st.fresh?' pulse':''}`;if(d&&d.className!==cls)d.className=cls;if(d)d.textContent=st.cls==='refused'?'✕':'';};
+    tabEls.forEach((t,i)=>{const s=byId.get(tabs[i]),st=stateOf(s);t.dataset.state=st.cls;dot(t,st);t.setAttribute('aria-label',`${shortOf(s,cut)}, ${st.word}`);t.title=tabTitle(s,st,i);});
+    opts.forEach((o,i)=>{const t=addText(sessions[i],stateOf(sessions[i]),cut);if(o.textContent!==t)o.textContent=t;});
+    rows.forEach((b,i)=>{const s=shown[i],st=stateOf(s);dot(b,st);b.title=`${s.display_name||s.label} · ${providerName(s.provider)} · ${st.word}`;const w=b.querySelector('.live-row-state');if(w.textContent!==st.word)w.textContent=st.word;});
+    renderBar();renderNeeds();return true;
+  }
+  function render(){
+    renderOutcome();renderResume();renderStates();
+    const s=current();
     $('live-name').textContent=s?(s.display_name||s.label):'Select a registered project';$('live-name').title=s?s.project_dir:'';
-    $('live-dot').className=`dot st-${st.cls}`;$('live-dot').textContent=st.cls==='refused'?'✕':'';
     $('live-kind').textContent=s?`· ${providerName(s.provider)}`:'';$('live-rc-badge').hidden=!(s&&s.remote_control);
     $('live-project').textContent=s?s.project_dir:'';$('live-project').title=s?s.project_dir:'';
     $('live-identity').textContent=s?`${s.project_dir} · App ${s.id} · Provider ${s.provider_session_id||'not established'}${(f=>f&&f.how!=='undo'&&f.new_id===s.provider_session_id?` · followed from ${f.old_id} at ${f.at} (${f.how})`:'')(follows.get(s.id)?.followed)} · ${s.version} · ${s.executable}`:'Session IDs and launch recipes are saved. Terminal content is kept in memory only.';
@@ -206,7 +254,6 @@
     $('live-start').hidden=!!s&&active(s);
     $('live-more-resume').disabled=$('live-start').disabled||!s.attempted;
     $('live-hint').textContent=!s?(sessions.length?'Select a session tab.':'No sessions yet. Press + to register a project.'):active(s)?'':!tools.has(s.provider)?`Inspect ${providerName(s.provider)} first: + opens New session.`:((s.attempted||s.bootstrap_attempted)&&!s.provider_session_id)?'This session needs its saved identity reviewed before it can resume.':'';
-    $('live-state').textContent=s?`· ${st.word}`:'Not started';$('live-state').dataset.state=s?st.cls:'';
     {const b=$('live-banner');let m='';
       if(s&&s.status==='exited')m=`This session ended${s.exit_info?' ('+s.exit_info+')':''}${s.exit_at?' at '+new Date(s.exit_at).toLocaleTimeString():''}. Nothing was resent. Start it to resume the saved conversation.`;
       else if(s&&s.status==='interrupted')m='This session was running when the app last closed. Nothing was resent. Start it to resume.';
@@ -306,10 +353,20 @@
   },true);
   window.addEventListener('blur',()=>{held=null;heldFocus=false;heldEl=null;});
   function select(id,focusTab){selected=id;openTab(id);recent=[id,...recent.filter(x=>x!==id)].slice(0,64);notice('');render();const s=current();if(s){const t=terminal(s);$('live-tabs').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});if(focusTab){heldFocus=false;$('live-tabs').querySelector('[aria-selected=true]')?.focus();}else focusTerm(t);}}
+  // A new state read patches the tabs, the bar and the lists in place and redraws an open switcher (only when something shown changed).
+  // The switcher also shows the time since each state began, so its own signature includes that text and the `since` it sorts by.
+  let stateSig='',swSig='';
+  const swSigOf=()=>JSON.stringify(sessions.map(s=>{const st=stateOf(s);return[s.id,st.cls,st.word,st.idle,st.since??null,st.reason];}));
+  SS.subscribe(()=>{
+    const sig=JSON.stringify(sessions.map(s=>{const st=stateOf(s);return[s.id,st.cls,st.word,st.reason,!!st.fresh];}));
+    if(sig!==stateSig){stateSig=sig;if(tabsLoaded&&!patchStates())renderStates();}else renderNeeds();
+    if($('live-switcher').open&&swSigOf()!==swSig)swRender();
+  });
   // One roster read at a time; a caller that arrives meanwhile waits for the read already running.
   let inflight=null;
   function refresh(){return inflight||(inflight=refreshNow().finally(()=>{inflight=null;}));}
-  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=[...new Set([...(savedTabs??sessions.filter(active).map(s=>s.id)),...tabs])].filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();if(!same&&$('live-switcher').open)swRender();}catch(e){notice(String(e));}finally{refreshing=false;}}
+  // A changed roster asks for a new state read too, and redraws an open switcher (its highlight stays on the same session).
+  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!same)SS.read(true);if(!tabsLoaded){tabsLoaded=true;tabs=[...new Set([...(savedTabs??sessions.filter(active).map(s=>s.id)),...tabs])].filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();if(!same&&$('live-switcher').open)swRender();}catch(e){notice(String(e));}finally{refreshing=false;}}
   function terminalTheme(){
     const css=getComputedStyle(document.documentElement),color=name=>css.getPropertyValue(name).trim();
     return {background:color('--bg'),foreground:color('--text'),cursor:color('--accent'),black:color('--surface'),red:color('--red'),green:color('--green'),yellow:color('--yellow'),blue:color('--accent'),magenta:color('--magenta'),cyan:color('--cyan'),white:color('--text'),brightBlack:color('--muted'),brightRed:color('--red'),brightGreen:color('--green'),brightYellow:color('--yellow'),brightBlue:color('--accent'),brightMagenta:color('--purple'),brightCyan:color('--cyan'),brightWhite:color('--text')};
@@ -384,8 +441,8 @@
   $('live-changes').addEventListener('toggle',()=>{clearInterval(chgTimer);chgTimer=null;if($('live-changes').open){loadChanges();chgTimer=setInterval(()=>{if(!document.hidden&&!$('live-changes').closest('[hidden]'))loadChanges();},10000);}});
   $('live-changes-reload').onclick=loadChanges;
   new MutationObserver(()=>{if(current()?.id!==chgFor){chgFor=current()?.id;loadChanges();}}).observe($('live-roster'),{childList:true,subtree:true,attributes:true});
-  $('live-start').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();notice(`Starting ${providerName(s.provider)}; waiting for native session setup. Closing cancels startup.`);try{const started=await invoke('live_start',{id:s.id});sessions=sessions.map(item=>item.id===s.id?started:item);$('live-setup').open=false;notice('Process launched. Follow native provider prompts; no prompt was sent automatically.');}catch(e){notice(`Launch failed: ${String(e)}`);await refresh();}finally{busy=false;render();if(current()?.id===s.id&&active(current()))focusTerm(terminal(current()));}};
-  $('live-stop').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();try{await invoke('live_stop',{id:s.id,generation:s.generation});await refresh();notice('Process stopped. Resume will use this saved ID; unsaved terminal input is not replayed.');}catch(e){notice(String(e));}finally{busy=false;render();}};
+  $('live-start').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();notice(`Starting ${providerName(s.provider)}; waiting for native session setup. Closing cancels startup.`);try{const started=await invoke('live_start',{id:s.id});sessions=sessions.map(item=>item.id===s.id?started:item);SS.read(true);$('live-setup').open=false;notice('Process launched. Follow native provider prompts; no prompt was sent automatically.');}catch(e){notice(`Launch failed: ${String(e)}`);await refresh();}finally{busy=false;render();if(current()?.id===s.id&&active(current()))focusTerm(terminal(current()));}};
+  $('live-stop').onclick=async()=>{const s=current();if(!s||busy)return;busy=true;mutation++;render();try{await invoke('live_stop',{id:s.id,generation:s.generation});SS.read(true);await refresh();notice('Process stopped. Resume will use this saved ID; unsaved terminal input is not replayed.');}catch(e){notice(String(e));}finally{busy=false;render();}};
   async function copyText(text){
     try{await navigator.clipboard.writeText(text);return true;}catch{}
     const t=document.createElement('textarea');t.value=text;t.setAttribute('readonly','');t.style.cssText='position:fixed;left:-9999px;top:0';document.body.append(t);t.select();
@@ -491,14 +548,19 @@
     // Matches the short name, then the project folder; not the shared suffix or the provider, which every row has.
     swItems=sessions.map(s=>{const st=stateOf(s),name=shortOf(s,cut),full=s.display_name||s.label||'',at=name.toLowerCase().indexOf(q),dir=String(s.project_dir||'').split('/').pop().toLowerCase();
       return{s,st,name,full,at,hit:!q||at>=0||dir.includes(q)};}).filter(x=>x.hit)
-      .sort((a,b)=>a.st.rank-b.st.rank||((i=>i<0?1e9:i)(recent.indexOf(a.s.id))-(i=>i<0?1e9:i)(recent.indexOf(b.s.id))));
-    const keep=swItems.findIndex(x=>x.s.id===swId);swAt=keep>=0?keep:Math.min(swAt,Math.max(0,swItems.length-1));swId=swItems[swAt]?.s.id??null;swList.replaceChildren();
+      // Sessions that need you first (waiting longest first), then the ones opened most recently, then the Board's order.
+      .sort((a,b)=>(b.st.cls==='needs_you')-(a.st.cls==='needs_you')||(a.st.cls==='needs_you'?(a.st.since??0)-(b.st.since??0):0)
+        ||((i=>i<0?1e9:i)(recent.indexOf(a.s.id))-(i=>i<0?1e9:i)(recent.indexOf(b.s.id)))||a.st.rank-b.st.rank||a.name.localeCompare(b.name));
+    // The highlight follows its session when a state read re-sorts the rows; only if that session is no longer listed does it stay at the same place.
+    const kept=swItems.findIndex(x=>x.s.id===swId);swAt=kept>=0?kept:Math.min(swAt,Math.max(0,swItems.length-1));swId=swItems[swAt]?.s.id??null;swSig=swSigOf();swList.replaceChildren();
     swItems.forEach((x,i)=>{
-      const li=document.createElement('li');li.id=`live-sw-${i}`;li.setAttribute('role','option');li.setAttribute('aria-selected',String(i===swAt));li.dataset.session=x.s.id;li.title=x.full;
+      const li=document.createElement('li');li.id=`live-sw-${i}`;li.setAttribute('role','option');li.setAttribute('aria-selected',String(i===swAt));li.dataset.session=x.s.id;
       const n=document.createElement('span');n.className='live-row-name';
       if(q&&x.at>=0){const u=document.createElement('u');u.textContent=x.name.slice(x.at,x.at+q.length);n.append(x.name.slice(0,x.at),u,x.name.slice(x.at+q.length));}else n.textContent=x.name;
-      const w=document.createElement('span');w.className='live-row-state';w.textContent=x.st.word;
-      const k=document.createElement('span');k.className='live-row-kind';k.textContent=providerName(x.s.provider);
+      // `● name   state   idle 4m`: the state word in its colour, then the time since that state began (empty while working).
+      const w=document.createElement('span');w.className='live-row-state';w.dataset.state=x.st.cls;w.textContent=x.st.cls==='idle'?'idle':x.st.word;
+      const k=document.createElement('span');k.className='live-row-idle';k.textContent=x.st.idle;
+      li.title=`${x.full} · ${providerName(x.s.provider)} · ${x.st.word}${x.st.reason?` (${x.st.reason})`:''}`;
       li.append(dotEl(x.st),n,w,k);li.onclick=()=>swOpen(i);swList.append(li);
     });
     if(!swItems.length){const li=document.createElement('li');li.className='muted';li.textContent=sessions.length?'No session matches.':'No sessions yet. Press + on the Sessions page to register one.';swList.append(li);}
@@ -508,7 +570,7 @@
   async function openSwitcher(){
     if(swDialog.open)return;swBack=document.activeElement;swInput.value='';swAt=0;swId=null;
     try{swDialog.showModal();}catch{return;}
-    swRender();swInput.focus();await refresh();if(swDialog.open)swRender();
+    SS.watch('switcher',true);swRender();swInput.focus();await Promise.all([refresh(),SS.read()]);if(swDialog.open)swRender();
   }
   function swOpen(i,e){
     const x=swItems[i];if(!x)return;if(e?.type==='keydown')hold(e.code||e.key);swDialog.close();swBack=null;
@@ -522,7 +584,7 @@
     else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();swDialog.close();}
   });
   swDialog.addEventListener('click',e=>{if(e.target===swDialog)swDialog.close();});
-  swDialog.addEventListener('close',()=>{if(swBack&&document.contains(swBack))swBack.focus?.();swBack=null;});
+  swDialog.addEventListener('close',()=>{SS.watch('switcher',false);if(swBack&&document.contains(swBack))swBack.focus?.();swBack=null;});
   $('live-switch').onclick=openSwitcher;
   document.addEventListener('keydown',e=>{
     if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.key.toLowerCase()!=='k')return;
@@ -530,8 +592,10 @@
     e.preventDefault();openSwitcher();
   });
   // The roster (and so every background tab's state) refreshes every 5 s; only the visible terminal polls faster (below).
-  // An open switcher keeps reading too, on any page, and redraws when the roster changes (refreshNow).
-  setInterval(()=>{if(!document.hidden&&(swDialog.open||inspected&&!$('live').hidden)&&!busy)refresh();},5000);
+  // An open switcher keeps reading the roster too, on any page; its state reads come from the one 5 s schedule in states.js
+  // (SS.watch above), never from a timer here. It redraws when either changes (refreshNow, SS.subscribe); the highlight stays
+  // on the same session.
+  setInterval(()=>{if(document.hidden)return;if((swDialog.open||inspected&&!$('live').hidden)&&!busy)refresh();},5000);
   setInterval(()=>{if(!document.hidden&&inspected&&!busy)checkFollow();},5000);
   // Adaptive terminal poll: 120 ms while output flows, backing off to 1 s when idle; paused while the window is hidden.
   async function pollTerminal(){

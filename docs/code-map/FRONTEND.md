@@ -8,9 +8,9 @@ The workspace window loads one HTML page, `ui/workspace.html`, and a set of plai
 
 | Page key | Section id | Sidebar button | Script |
 |---|---|---|---|
-| board (home, default startup page) | `home` | `show-board` | `home.js` (session states from `live_states`; opens tabs through `AppLive` in `live.js`) |
+| board (home, default startup page) | `home` | `show-board` | `home.js` (session states from `live_states`, read through `states.js`, shared with the Sessions tabs, bar and switcher; opens tabs through `AppLive` in `live.js`) |
 | agents (demo only) | `deck` | `show-agents` | `workspace.js` |
-| sessions | `live` | `show-live` | `live.js` |
+| sessions | `live` | `show-live` | `live.js` (tab, bar, switcher and needs-you pill states from `states.js`) |
 | overview | `overview` | `show-overview` | `overview.js` |
 | notes | `notes` | `show-notes` | `notes.js` (also the Ctrl+K page switcher, `#qs-dialog`) |
 | cc (Claude config) | `cc` | `show-cc` | `claudecfg.js` |
