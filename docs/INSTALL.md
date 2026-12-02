@@ -1,11 +1,11 @@
 # Installing agentVIEW
 
-agentVIEW is a Tauri 2 desktop app for Linux (x86_64). There is no published binary yet: you build it from source, either to run straight from the source folder or to make an AppImage. Pick the section for your system.
+agentVIEW is a Tauri 2 desktop app for Linux (x86_64). There is no published release yet. The release workflow builds unsigned artifacts and can create a draft release for a version tag; see [RELEASING.md](RELEASING.md). You can run from source, install the native Nix package, or build an AppImage. Pick the section for your system.
 
 - [What you need](#what-you-need)
 - [Any Linux with Nix](#any-linux-with-nix)
 - [Linux without Nix](#linux-without-nix)
-- [NixOS](#nixos) (standalone AppImage, launcher command, menu entry)
+- [NixOS](#nixos) (native package, or standalone AppImage with launcher command and menu entry)
 - [First run](#first-run)
 - [Updating and removing](#updating-and-removing)
 - [Troubleshooting](#troubleshooting)
@@ -18,7 +18,7 @@ agentVIEW is a Tauri 2 desktop app for Linux (x86_64). There is no published bin
 
 ## Any Linux with Nix
 
-The repository pins its toolchain and libraries with a flake, so this works on any distribution that has Nix with flakes enabled.
+The repository pins its toolchain and libraries with a flake. The checked-in dev shell is for x86_64 Linux with Nix flakes enabled, on any distribution.
 
 ```sh
 git clone https://github.com/undecuple/agentVIEW.git
@@ -48,36 +48,50 @@ cargo build --release --locked -p agent-app
 
 To install it for your user: copy `target/release/agent-app` to `~/.local/bin/` and, if you want a menu entry, copy `packaging/agent-app.desktop` to `~/.local/share/applications/` and point its `Exec=` line at the binary.
 
-A portable AppImage (needs WebKitGTK 4.1, GTK 3 and glibc 2.34 or newer on the machine that runs it) is built with `bash scripts/build-appimage.sh`. See `docs/RELEASING.md`. AppImages are unsigned.
+A portable AppImage (needs WebKitGTK 4.1, GTK 3 and glibc 2.34 or newer on the machine that runs it) is built with Nix and podman. The compile runs offline, so a fresh clone first fills `.cargo-home` with the locked crates:
+
+```sh
+CARGO_HOME="$PWD/.cargo-home" nix develop -c cargo fetch --locked --target x86_64-unknown-linux-gnu
+nix develop -c bash scripts/build-appimage.sh
+```
+
+See [RELEASING.md](RELEASING.md). AppImages are unsigned.
 
 ## NixOS
 
-On NixOS the ordinary AppImage does not start, because it expects WebKitGTK and GTK in the usual system places. The repository therefore has a standalone build that carries its own copy of everything it needs (WebKitGTK, GTK, glib, fonts, icons, bubblewrap). Details are in `docs/STANDALONE-NIXOS.md`. You need flakes enabled and unprivileged user namespaces (the NixOS default).
+On NixOS the ordinary AppImage does not start, because it expects WebKitGTK and GTK in the usual system places. There are two other ways.
+
+**Native package.** The flake's default package builds the app against the Nix store and installs the `agent-app` program, an `agentview` launcher, an icon and a desktop entry. From a clone, run `nix profile install .`, or add `inputs.agentview.packages.x86_64-linux.default` to `environment.systemPackages` or `home.packages`. The app then runs directly on the host, and the sessions it starts see the system like a normal terminal.
+
+**Standalone AppImage.** The repository also has a standalone build that carries its own copy of everything it needs (WebKitGTK, GTK, glib, fonts, icons, bubblewrap). Details are in `docs/STANDALONE-NIXOS.md`. You need flakes enabled and unprivileged user namespaces (the NixOS default).
 
 ### 1. Build the AppImage
 
 ```sh
 git clone https://github.com/undecuple/agentVIEW.git
 cd agentVIEW
+CARGO_HOME="$PWD/.cargo-home" nix develop -c cargo fetch --locked   # once per fresh clone; the build compiles offline
 nix develop -c bash scripts/build-appimage-nixos.sh
 ```
 
 - The script refuses to run with uncommitted changes, so it can label the image with the exact commit. If you edited files, commit them first.
-- It needs network once to fetch a pinned, hash-checked AppImage runtime.
+- It needs network on each build to fetch the pinned AppImage runtime, which it checks against a fixed hash.
 - The first build takes several minutes. The output is `dist-appimage/agentVIEW-nixos-<version>-<commit>-x86_64.AppImage` plus a `.sha256` file.
 
 ### 2. Put it in place
 
 ```sh
 cd dist-appimage
-sha256sum -c agentVIEW-nixos-*.AppImage.sha256        # must say OK
+ls agentVIEW-nixos-*.AppImage                         # pick the build you want
+img=agentVIEW-nixos-<version>-<commit>-x86_64.AppImage  # the exact file name from the list
+sha256sum -c "$img.sha256"                            # must say OK
 mkdir -p ~/Applications
-cp agentVIEW-nixos-*.AppImage ~/Applications/agentVIEW.AppImage
+cp "$img" ~/Applications/agentVIEW.AppImage
 chmod +x ~/Applications/agentVIEW.AppImage
 ~/Applications/agentVIEW.AppImage                     # first run
 ```
 
-Keeping one fixed file name (`agentVIEW.AppImage`) means updating is just copying a new build over it.
+Each build has its own versioned file name, so name the exact image and its matching `.sha256` file. Keeping one fixed installed name (`agentVIEW.AppImage`) means updating is just copying the selected new build over it.
 
 ### 3. Add an `agentview` command and a menu entry
 
@@ -119,8 +133,8 @@ If you would rather not rebuild the system, a symlink works for the command: `ln
 
 ## First run
 
-- **App data** is kept in `~/.local/share/agent-app` (or under `$XDG_DATA_HOME`), created private (mode 0700). It holds the app's database, exports and notes. Nothing leaves your machine unless you set up a webhook or a backup yourself.
-- **Document viewer allow-list** (optional): copy `allowlist.example.toml` to `~/.config/agent-app/allowlist.toml` and list the files you want the read-only viewer to show. Without it the viewer shows nothing, and the rest of the app works.
+- **App data** is kept in `~/.local/share/agent-app` (or under `$XDG_DATA_HOME`), created private (mode 0700). It holds the app's database, exports and notes. The Claude Code and Codex CLIs it starts use the network as they normally do. The app itself sends nothing unless you set up a webhook or start a backup yourself.
+- **Documents:** share files or folders from the Documents page to read them in the app. The TOML allow-list is optional: copy `allowlist.example.toml` to `~/.config/agent-app/allowlist.toml` to add entries there. Without it, what you share from Documents is still readable, and the rest of the app works.
 - **Sessions:** open Sessions, choose Claude Code or Codex, press Inspect, register a project folder, then Start. Login and permission prompts stay in the terminal.
 - **Optional:** Settings, Notifications lets you add a webhook (for example for a phone message when an agent may be waiting) and shows a Claude Code hook you can paste into your own Claude settings so the app knows when Claude is waiting for a decision. The app never edits your Claude settings.
 

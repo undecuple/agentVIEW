@@ -1,7 +1,8 @@
 # Credentials and access
 
-Status: requested product design, not implemented. The app has no
-credential vault, access broker or live provider authentication. This document
+Status: requested product design, not implemented. The credential vault and
+access broker are proposals. Native Claude Code or Codex login can happen inside
+the app's embedded terminal; the CLI manages those credentials, not the app. This document
 does not import keys, inspect existing secrets or grant agents access.
 
 ## Credentials view

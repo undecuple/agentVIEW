@@ -1,4 +1,4 @@
-> Evidence figures and design notes below are snapshots from when each step was made. Current command count is 40, and the look has changed since; see the [code map](code-map/README.md).
+> Evidence figures and design notes below are snapshots from when each step was made. The look has changed since; for the current commands see the [command list](code-map/COMMANDS.md).
 
 # Shared Claude Code and Codex sessions
 
@@ -15,11 +15,13 @@ its filter only hides rows and never retargets the selected terminal. Every
 input, resize and stop uses the app session ID plus launch generation. The
 selected provider/coordinator is visible beside quick prompts.
 
-Two app-owned sessions may run at once, in any provider combination. Existing
+At this milestone two app-owned sessions could run at once. Today up to 30 can
+run at once, in any provider combination, with up to 64 registered. Existing
 Claude launch records migrate without changing their IDs, project paths or saved
 recipes. Provider-native IDs are stored separately from app IDs; a provider's
 UUID cannot accidentally select another provider's terminal. Restoring metadata
-never starts a CLI or replays input.
+never starts a CLI or replays input. A separate Settings option, off by default,
+resumes eligible sessions when the app starts.
 
 CLI settings, login, model choice and approvals stay native. The app checks
 executable identity/version/recipe and refuses known provider-specific API/cloud
@@ -62,8 +64,10 @@ to another coordinator, and filtering providers does not change their target.
 
 ## Lifecycle
 
-Long startup/probe work runs away from the UI thread. Closing the workspace
-signals cancellation; if an operation owns the session lock, close waits
+Long startup/probe work runs away from the UI thread. With the close setting
+"Keep running sessions in the background", closing the window while a session
+runs only hides it, as long as the app's control socket is usable. Otherwise,
+and for stop-and-quit, closing the workspace signals cancellation; if an operation owns the session lock, close waits
 asynchronously, stops owned processes, then retries native closure. Inspection
 has bounded deadlines and may take several seconds to finish. Close failures
 remain visible rather than abandoning a live child silently.
@@ -135,6 +139,6 @@ Backend logic is unchanged; the full backend suite was not repeated for this sty
 ## Usage follow-up
 
 The [local usage milestone](USAGE.md) adds numeric SQLite measurements and explicit
-source refresh to the shared session identities. Claude output and total remain
-unavailable; token measurements do not establish subscription limits or billing.
+source refresh to the shared session identities. Recorded Claude output and total are shown as lower bounds when log counters
+exist; token measurements do not establish subscription limits or billing.
 Authenticated native-TUI checks remain a separate deferred gate.

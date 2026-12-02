@@ -1,8 +1,12 @@
 # Session adapters, observability and tool health
 
 Status: adapter contract and planned observability/tool-health work. The local
-Claude/Codex PTY adapters are tracked in [shared session evidence](SHARED-SESSIONS.md);
-authenticated native-TUI recovery is not yet verified. Local source-labeled token measurements are tracked in [usage evidence](USAGE.md).
+Claude/Codex PTY adapters are tracked in [shared session evidence](SHARED-SESSIONS.md).
+Already implemented for both providers: New session and Resume by the exact saved ID.
+Claude sessions can follow an unambiguous newer conversation in the same project, or
+offer it for selection. The app can hide its window and keep its own sessions running.
+Dedicated Fork and attaching to external or provider-managed sessions are not
+implemented, and authenticated native-TUI recovery is not yet verified. Local source-labeled token measurements are tracked in [usage evidence](USAGE.md).
 The Prometheus exporter, updates and scheduled checks remain unimplemented.
 
 ## Claude Code sessions
@@ -14,8 +18,9 @@ and observed availability. Keep login with the installed tool; store no credenti
 values. Launch fixed executables with argument arrays and a reviewed working
 directory, not a generated shell command.
 
-Provide distinct actions for New session, Resume this session, Continue latest
-in this project, Fork and Attach to a running provider-managed session. Automation
+The original plan below lists distinct actions for New session, Resume this session,
+Continue latest in this project, Fork and Attach to a running provider-managed session.
+New and exact-ID Resume exist; the others do not. Automation
 should use exact stored IDs, not whichever conversation happens to be newest.
 Feature-detect installed CLI capabilities. The observed local Claude Code 2.1.316
 supports resume/continue, session IDs, fork and background-agent attachment; its

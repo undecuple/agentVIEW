@@ -90,10 +90,13 @@ performed by worker `foundation_fixes`; hosted GitHub CI was not run here.
 
 Root verification with the unchanged nixpkgs lock, cargo 1.99.0 and rustc 1.99.1:
 
-- `scripts/check-foundation.sh` runs Python, Rust library tests (23 existing core
-  tests and 8 new workspace tests), normal desktop compilation, icon verification,
-  original viewer GUI policy checks, and two-process workspace GUI restart checks.
-  It restores the normal debug build at the end and saves full logs under `/tmp`.
+- That milestone's foundation run covered Python, Rust library tests (23 existing
+  core tests and 8 new workspace tests), normal desktop compilation, icon
+  verification, original viewer GUI policy checks, and two-process workspace GUI
+  restart checks. It restored the normal debug build at the end and saved full logs
+  under `/tmp`. The current [`check-foundation.sh`](../scripts/check-foundation.sh)
+  has more steps, including app diagnostics, live and narrow live runs, background
+  behavior and Settings runs.
 - New backend tests cover both provider trees, invalid parentage, idempotency and
   conflicting retries, busy/pause, concurrent initial opens, concurrent delivery,
   stable history pages, malformed payloads, future schema preservation and database
@@ -142,8 +145,8 @@ in the handoff after the build. This does not create a GitHub Release or tag.
 ### Packaging results and subsequent user directions
 
 The repo was renamed, with explicit user authorization, to
-`https://github.com/undecuple/agentVIEW` and its description updated. It remains
-private. The user authorized feature-branch pushes; no main update, merge, tag
+`https://github.com/undecuple/agentVIEW` and its description updated. The
+repository was private at this milestone. The user authorized feature-branch pushes; no main update, merge, tag
 or GitHub Release was performed.
 
 The portable release at `0a720285d96e` compiled in 1m43s in the cached Ubuntu
