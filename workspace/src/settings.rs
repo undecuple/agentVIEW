@@ -117,11 +117,18 @@ pub const MAX_MACHINE_DISKS:usize=8;
 pub fn machine_path_ok(p:&str)->bool{
     p=="/"||(p.len()<=256&&plain_text(p)&&p.strip_prefix('/').is_some_and(|rest|rest.split('/').all(|c|!c.is_empty()&&c!="."&&c!="..")))
 }
+/// Startup pages that were taken out of the app. A saved choice naming one opens the Board instead.
+pub const REMOVED_PAGES:&[&str]=&["agents","git","review"];
 impl AppSettings {
+    /// Maps a startup page that no longer exists to the Board. Applied when settings are read (stored or from a
+    /// bundle), so an older saved choice keeps working; the stored row is only rewritten by the next save.
+    pub fn migrate(&mut self){
+        if REMOVED_PAGES.contains(&self.default_page.as_str()){self.default_page="board".into();}
+    }
     pub fn validate(&self)->Result<()>{
         let one_of=|s:&str,allowed:&[&str]|allowed.contains(&s);
         if !one_of(&self.theme,&["dark","light","system","papercolor-light","papercolor-dark"])||!(80..=150).contains(&self.ui_scale_percent)
-            ||!one_of(&self.density,&["comfortable","compact"])||!one_of(&self.default_page,&["board","agents","sessions","overview","flow","usage","notes","docs","settings"])
+            ||!one_of(&self.density,&["comfortable","compact"])||!one_of(&self.default_page,&["board","sessions","overview","flow","usage","notes","docs","settings"])
             ||!one_of(&self.preferred_provider,&["claude","codex"])||!one_of(&self.close_behavior,&["stop","background"])||!one_of(&self.hierarchy_provider,&["","claude","codex"])
             ||!one_of(&self.hierarchy_project,&["","Agent App","Documentation"])||!one_of(&self.hierarchy_status,&["","idle","busy","paused"])
             ||!one_of(&self.hierarchy_view,&["tree","project"])||!one_of(&self.live_provider_filter,&["","claude","codex"])
@@ -185,7 +192,8 @@ fn snapshot(connection:&Connection)->Result<SettingsSnapshot>{
     if serde_json::from_slice::<FutureVersion>(&raw).is_ok_and(|v|v.0){return Ok(fallback(revision,SettingsRecovery::NewerVersion,false));}
     // Deserialize directly from the bytes: the strict derives reject duplicate
     // keys at every typed level rather than accepting Value's last-key wins.
-    let envelope:Envelope=match serde_json::from_slice(&raw){Ok(value)=>value,Err(_)=>return Ok(fallback(revision,SettingsRecovery::InvalidSettings,true))};
+    let mut envelope:Envelope=match serde_json::from_slice(&raw){Ok(value)=>value,Err(_)=>return Ok(fallback(revision,SettingsRecovery::InvalidSettings,true))};
+    envelope.settings.migrate();
     if envelope.version!=FORMAT as u32||envelope.settings.validate().is_err(){return Ok(fallback(revision,SettingsRecovery::InvalidSettings,true));}
     Ok(SettingsSnapshot{settings:envelope.settings,defaults:AppSettings::default(),revision,recovery:None,writable:true})
 }

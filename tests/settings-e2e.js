@@ -12,7 +12,6 @@
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','all startup listeners ready');
     if(TEST_PHASE==='first'){
       assert((await snapshot()).revision===0,'missing preferences load without a write');
-      input('provider','claude');input('project-filter','Documentation');input('status-filter','paused');$('project-view').click();
       $('show-live').click();input('live-filter','codex');$('live-filter').dispatchEvent(new Event('change'));
       $('show-settings').click();
       input('pref-theme','light');input('pref-ui-scale',110);input('pref-density','compact');input('pref-default-page','usage');input('pref-provider','codex');input('pref-remember',true);
@@ -54,7 +53,7 @@
       await until(()=>!$('usage').hidden&&$('usage-notice').textContent.includes('Showing saved'),'saved default Usage page loads on fast startup');
       assert(document.documentElement.dataset.theme==='light'&&document.body.dataset.appliedScale==='110','theme and native scale restored on restart');
       assert($('usage-provider').value==='codex'&&$('usage-period').value==='today','usage defaults restored before rendering');
-      assert($('provider').value==='claude'&&$('project-filter').value==='Documentation'&&$('status-filter').value==='paused'&&$('project-view').getAttribute('aria-pressed')==='true','hierarchy filters and mode restored');
+      {const h=(await snapshot()).settings;assert(h.hierarchy_project==='Agent App'&&h.hierarchy_view==='tree'&&h.demo_mode===false,'stored demo filters and the demo flag are kept as they were (no page edits them now)');}
       $('show-live').click();assert($('live-provider').value==='codex'&&$('live-filter').value==='codex','preferred provider and session filter restored');
       assert([...document.querySelectorAll('#quick-buttons button')][1].textContent==='Inbox fixture','custom quick buttons restored after restart');
       assert((await invoke('live_snapshot')).length===0,'opening saved Sessions page does not launch a CLI');
@@ -138,7 +137,9 @@
       assert([...$('pref-lib').options].some(o=>o.value==='role-worker'&&o.textContent==='Onboard: Worker'),'role onboarding prompts are in the library');
       $('pref-lib').value='pickup';$('pref-add-lib').click();$('pref-lib').value='pickup';$('pref-add-lib').click();await save();
       { const q=(await snapshot()).settings.quick_prompts;assert(q.length===4&&q[3].label==='Pick up from a handoff'&&q.filter(x=>x.label==='Pick up from a handoff').length===1&&/^lib_pickup_/.test(q[3].id),'a library prompt is added once and persists as an ordinary preset'); }
-      $('open-docs').click();await until(()=>new Promise(resolve=>{const s=document.createElement('script');s.src='/__workspace-docs-status.js';s.onload=()=>{s.remove();resolve(window.__docsDenied);};document.head.append(s);}), 'Documents denies Settings and export commands');
+      { const cur=await snapshot();let refused=false;try{await invoke('app_settings_save',{expectedRevision:cur.revision,settings:{...cur.settings,default_page:'agents'}});}catch(_){refused=true;}
+        assert(refused&&(await snapshot()).revision===cur.revision&&![...$('pref-default-page').options].some(o=>['agents','git','review'].includes(o.value))&&!$('pref-demo'),'a removed page cannot be chosen or saved as the startup page, and the demo switch is gone'); }
+      await invoke('workspace_open_docs');await until(()=>new Promise(resolve=>{const s=document.createElement('script');s.src='/__workspace-docs-status.js';s.onload=()=>{s.remove();resolve(window.__docsDenied);};document.head.append(s);}), 'Documents denies Settings and export commands');
       report('phase','settings-restart');
     }else if(TEST_PHASE==='corrupt'){
       assert((await snapshot()).recovery==='corrupt_json','damaged saved preferences have visible recovery');$('show-settings').click();

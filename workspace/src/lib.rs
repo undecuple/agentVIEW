@@ -218,7 +218,6 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" => Some(("text/html; charset=utf-8", include_str!("../../ui/workspace.html"))),
         "/workspace.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/workspace.css"))),
-        "/workspace.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/workspace.js"))),
         "/usage.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/usage.js"))),
         "/settings.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/settings.js"))),
         "/settings.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/settings.css"))),
@@ -239,10 +238,8 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/navcounts.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/navcounts.js"))),
         "/welcome.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/welcome.js"))),
         "/docs.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/docs.js"))),
-        "/git.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/git.js"))),
         "/claudecfg.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/claudecfg.js"))),
         "/notes.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/notes.js"))),
-        "/review.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/review.js"))),
         "/identity.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/identity.css"))),
         "/calm.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/calm.css"))),
         "/terminal.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/terminal.css"))),

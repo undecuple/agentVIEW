@@ -110,6 +110,6 @@ fn future_schema_is_preserved_and_links_refused() {
 fn viewer_origin_and_assets_are_not_workspace_authority() {
     assert!(trusted_window("workspace","workspace://localhost/"));
     for (label,url) in [("docs","workspace://localhost/"),("workspace","viewer://localhost/"),("docs","viewer://localhost/"),("workspace","workspace://localhost/?x=1"),("workspace","workspace://evil/"),("workspace","workspace://localhost:99/"),("workspace","workspace://user@localhost/")] {assert!(!trusted_window(label,url));}
-    assert!(asset("/").is_some()); assert!(asset("/workspace.js").is_some());
-    for p in ["/../Cargo.toml","/etc/passwd","/workspace.js?x=1","//"] {assert!(asset(p).is_none());}
+    assert!(asset("/").is_some()); assert!(asset("/prefs.js").is_some()); assert!(asset("/workspace.js").is_none());
+    for p in ["/../Cargo.toml","/etc/passwd","/prefs.js?x=1","//"] {assert!(asset(p).is_none());}
 }

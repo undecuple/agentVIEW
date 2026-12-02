@@ -29,11 +29,11 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 
 | Table | Purpose | Limits and notes |
 |---|---|---|
-| `agents` | simulated roster (demo only; 14 seeded agents) | hierarchy validated on open |
-| `messages` | simulated conversations | body 8000 bytes, pages of 100, unique `request_id` for idempotent sends |
+| `agents` | simulated roster (the removed demo page; kept, no page shows it; 14 seeded agents) | hierarchy validated on open |
+| `messages` | simulated conversations (kept, no page shows them) | body 8000 bytes, pages of 100, unique `request_id` for idempotent sends |
 | `app_settings` | preferences as one JSON row (including the Settings › Machine folders, empty by default) | revision-checked saves, 256 KiB cap |
 | `app_settings_recovery` | copy of a bad settings row before an explicit reset | |
-| `manual_reviews` | the user's own PASS (manual review) label per file | bound to the content hash; stale when the file changes; not an approval |
+| `manual_reviews` | the user's own PASS (manual review) label per file (kept; the review page was removed) | bound to the content hash; stale when the file changes; not an approval |
 | `notes` | Notes library pages | 2000 pages, 256 KiB each, stale saves refused |
 | `note_revisions` | earlier text of a page | last 20 per page |
 

@@ -58,7 +58,7 @@
 :root[data-theme] select{padding-right:28px;line-height:1.5;height:auto;min-height:36px;overflow:visible}
 :root[data-theme] button{background:var(--surface);color:var(--strong);border-color:var(--line-strong)}
 :root[data-theme] button:not(:disabled):hover{background:var(--surface-2);border-color:var(--accent);color:var(--accent)}
-:root[data-theme] button.primary,:root[data-theme] #settings-save,:root[data-theme] #review-save:not(:disabled),:root[data-theme] #live-start:not(:disabled),:root[data-theme] #live-register:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-primary,var(--bg));font-weight:400}
+:root[data-theme] button.primary,:root[data-theme] #settings-save,:root[data-theme] #live-start:not(:disabled),:root[data-theme] #live-register:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-primary,var(--bg));font-weight:400}
 :root[data-theme] button.primary:hover,:root[data-theme] #settings-save:hover{background:var(--strong)!important;color:var(--bg);border-color:var(--strong)}
 :root[data-theme] input:focus,:root[data-theme] select:focus,:root[data-theme] textarea:focus{border-color:var(--strong);box-shadow:none}
 :root[data-theme] button:focus-visible,:root[data-theme] summary:focus-visible,:root[data-theme] a:focus-visible{outline:2px solid var(--strong);outline-offset:2px}

@@ -545,9 +545,9 @@
   try{
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
     if(TEST_LAYOUT){const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:TEST_THEME},p.revision);await until(()=>document.documentElement.dataset.theme===TEST_THEME,'Niri fixture theme applied');}
-    $('show-live').click();assert(!$('live').hidden&&$('deck').hidden,'live view distinct from simulated chats');
+    $('show-live').click();assert(!$('live').hidden&&$('home').hidden,'live view opens');
     assert(!$('live-setup').open&&$('live-more-panel').hidden,'the New session drop-down and the session menu start closed');
-    assert(document.querySelector('.demo-note').hidden&&document.querySelector('.demo-pill').textContent==='LOCAL CLI SESSIONS','live view has no simulated-session claim');
+    assert(!document.querySelector('.demo-note')&&document.querySelector('.demo-pill').textContent==='LOCAL CLI SESSIONS','live view has no simulated-session claim');
     for(const provider of ['claude','codex']){
       $('live-provider').value=provider;$('live-provider').dispatchEvent(new Event('change'));
       if(TEST_PHASE==='first')$('live-probe').click();
@@ -828,7 +828,7 @@
         await until(async()=>(await invoke('docs_list')).shared.length===0,'stop sharing removes the entry');
         $('show-live').click();await until(()=>!$('live').hidden,'back on the Sessions page');
       }
-      $('open-docs').click();
+      await invoke('workspace_open_docs');
       await until(()=>new Promise(resolve=>{const script=document.createElement('script');script.src='/__workspace-docs-status.js';script.onload=()=>{script.remove();resolve(window.__docsDenied);};document.head.append(script);}),'document window denies session commands');
       { // Leave Claude running: closing the app now marks it "closed with the app" for the third run; Codex stays stopped by hand.
         const c=(await snapshot()).find(x=>x.provider==='claude');await invoke('live_start',{id:c.id});

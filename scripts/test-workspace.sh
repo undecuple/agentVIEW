@@ -20,7 +20,7 @@ for phase in first restart; do
     echo "$DISPLAY" > "${2}.display"
     trap '\''kill "$app_pid" 2>/dev/null || true'\'' EXIT
     for i in {1..300}; do
-      for page in hierarchy usage; do
+      for page in board usage; do
         if grep -q "WORKSPACE_E2E capture=$page" "$2" && [ ! -e "${3%.png}-$page.png" ]; then import -window root "${3%.png}-$page.png"; fi
       done
       if grep -q "WORKSPACE_E2E phase=" "$2" && [ ! -e "$3" ]; then import -window root "$3"; fi

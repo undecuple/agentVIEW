@@ -26,11 +26,11 @@
 }
 :root[data-theme] body{font-family:var(--sans);font-size:15px;line-height:1.55;background:var(--bg);background-image:none;color:var(--text)}
 :root[data-theme] main,:root[data-theme] #terminal-area{background-image:none}
-:root[data-theme] #live-terminal,:root[data-theme] .review-panel .md{background-image:none}
+:root[data-theme] #live-terminal{background-image:none}
 
 /* Type: sans everywhere; mono only for code, identifiers and the terminal */
-h1,h2,h3,h4,legend,.panel-title h2,.summary strong,.eyebrow,.nav-label,.demo-pill,.stat-label,.stat-value,button,select,input,textarea,.chip,.md h2,.md h3,.md h4,.md h5,.md h6,th{font-family:var(--sans)}
-code,pre,kbd,samp,textarea.mono,#live-terminal,.md code,.md pre,#board-instr,#mail-send,#mail-recv,#away-hook,#away-instr,#onb-doc,#note-body{font-family:var(--mono)}
+h1,h2,h3,h4,legend,.panel-title h2,.eyebrow,.nav-label,.demo-pill,.stat-label,.stat-value,button,select,input,textarea,.chip,th{font-family:var(--sans)}
+code,pre,kbd,samp,textarea.mono,#live-terminal,#board-instr,#mail-send,#mail-recv,#away-hook,#away-instr,#onb-doc,#note-body{font-family:var(--mono)}
 h1,h2,.panel-title h2,.page-head h2{font-size:1.5rem;font-weight:650;letter-spacing:-.01em;color:var(--text);margin:0}
 h3,.card-head h3,legend{font-size:1.0625rem;font-weight:620;letter-spacing:0;color:var(--text);text-transform:none}
 h4{font-size:.9375rem;font-weight:620;color:var(--text)}
@@ -48,8 +48,8 @@ a{color:var(--accent)}
 .nav-item.active{background:var(--accent-soft);color:var(--text);box-shadow:none}
 .nav-item.active>span:first-child{color:var(--accent)}
 main{padding:var(--s5)}
-.topbar,.page-heading{border-bottom:1px solid var(--line)}
-.settings-panel,.live-panel,.usage-panel,.notes-panel,.review-panel,.overview-panel{background:transparent;border:0;border-radius:0;padding:0;margin:0 0 var(--s5);max-width:1200px}
+.topbar{border-bottom:1px solid var(--line)}
+.settings-panel,.live-panel,.usage-panel,.notes-panel,.overview-panel{background:transparent;border:0;border-radius:0;padding:0;margin:0 0 var(--s5);max-width:1200px}
 .panel-title,.page-head{border-bottom:0;padding:0;margin:0 0 var(--s5);align-items:flex-start;gap:var(--s4)}
 .page-head p,.panel-title p{max-width:70ch;margin:var(--s2) 0 0}
 
@@ -88,10 +88,10 @@ textarea{min-height:0;line-height:1.5}
 button{background:var(--surface-2);border-color:var(--line-strong);font-weight:550;cursor:pointer}
 button:not(:disabled):hover{background:color-mix(in srgb,var(--surface-2) 70%,var(--accent) 30%);border-color:var(--accent);box-shadow:none}
 button:disabled,.live-panel button:disabled{opacity:.55;background:var(--surface);border:1px solid var(--line);border-style:solid;color:var(--muted);cursor:not-allowed}
-.settings-panel button,.live-panel button,.controls button{font-family:var(--sans);font-size:.9375rem;letter-spacing:0}
-#settings-save,#review-save:not(:disabled),#live-start:not(:disabled),#live-register:not(:disabled),.live-panel button.primary,button.primary{
+.settings-panel button,.live-panel button{font-family:var(--sans);font-size:.9375rem;letter-spacing:0}
+#settings-save,#live-start:not(:disabled),#live-register:not(:disabled),.live-panel button.primary,button.primary{
   background:var(--accent);border-color:var(--accent);color:var(--on-primary);font-weight:650}
-#settings-save:hover,#review-save:not(:disabled):hover,#live-start:not(:disabled):hover,#live-register:not(:disabled):hover,button.primary:hover{background:color-mix(in srgb,var(--accent) 85%,#fff 15%)!important;color:var(--on-primary)}
+#settings-save:hover,#live-start:not(:disabled):hover,#live-register:not(:disabled):hover,button.primary:hover{background:color-mix(in srgb,var(--accent) 85%,#fff 15%)!important;color:var(--on-primary)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent);outline:0}
 button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 label{color:var(--muted);font-size:.8125rem;font-weight:550}
@@ -127,7 +127,7 @@ dialog::backdrop{background:#0008}
 .notice-slim strong{color:var(--text)}
 .skip-link{background:var(--accent);color:var(--on-primary)}
 .plain-list li{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-ctl);padding:var(--s3) var(--s4)}
-.md blockquote{border-left:3px solid var(--line-strong)}
+
 
 /* Fixes seen on a real display */
 .live-panel>details,.live-panel>.card{margin-bottom:var(--s4)}
@@ -153,7 +153,7 @@ details.muted>summary{font-weight:500;color:var(--muted);font-size:.875rem}
 .notes-list .inline-form{flex-wrap:wrap}.notes-list input[type=search]{flex:1 1 100%}
 
 /* Use the whole window: no fixed content cap; two-column pages share the width 2:1 and tables scroll inside their card */
-.settings-panel,.live-panel,.usage-panel,.notes-panel,.review-panel,.overview-panel{max-width:none}
+.settings-panel,.live-panel,.usage-panel,.notes-panel,.overview-panel{max-width:none}
 .two-col{grid-template-columns:minmax(0,2fr) minmax(300px,1fr)}
 .two-col>.card{min-width:0;overflow:hidden}
 .card .ov-scroll,.ov-scroll{overflow-x:auto;max-width:100%}
