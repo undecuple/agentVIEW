@@ -24,4 +24,4 @@ test command was run, overlap with open PRs, plain and true wording, and the app
 
 Optional `<repo>/.pr-check.toml`: `identity_regex`, `forbidden_words`, `ai_line`, `max_changed_lines`.
 
-In the app: Pre-PR review is retired. The page was taken out of the UI; its stored PASS labels are kept in the `manual_reviews` table of the app's database (docs/code-map/DATA.md), and its commands remain registered for now. The app does not run this script. Planned: a read-only view that runs this fixed script against an allow-listed repository and shows the report. The app would not run anything else, and approval stays with a person.
+In the app: Pre-PR review is retired. The page was taken out of the UI and its commands were removed; its stored PASS labels are kept in the `manual_reviews` table of the app's database (docs/code-map/DATA.md). The app does not run this script. Planned: a read-only view that runs this fixed script against an allow-listed repository and shows the report. The app would not run anything else, and approval stays with a person.

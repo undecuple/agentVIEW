@@ -1,31 +1,22 @@
-use agent_app_workspace::{asset, trusted_window, validate_hierarchy, Availability, Store};
+use agent_app_workspace::{asset, trusted_window, validate_hierarchy, Store};
 use rusqlite::Connection;
 use std::sync::{Arc, Barrier};
-const AGENT: &str = "codex-app-coord";
 
+/// No command reads the demo conversation or the manual review labels any more, but opening the store must keep every stored row.
 #[test]
-fn restart_idempotency_and_busy_queue() {
+fn rows_of_removed_pages_are_kept_across_reopening() {
     let t = tempfile::tempdir().unwrap(); let path = t.path().join("state.db");
-    let mut s = Store::open(&path).unwrap();
-    s.control(AGENT,Availability::Busy).unwrap();
-    let id = s.send(AGENT,"request-0001","hello").unwrap();
-    assert_eq!(s.tick().unwrap(),0);
-    assert_eq!(s.send(AGENT,"request-0001","hello").unwrap(),id);
-    assert!(s.send(AGENT,"request-0001","other content").is_err());
-    assert!(s.send("claude-app-coord","request-0001","hello").is_err());
-    drop(s);
-    let mut s = Store::open(&path).unwrap();
-    let before = s.snapshot(AGENT,None).unwrap();
-    assert_eq!(before.messages.len(),1); assert_eq!(before.messages[0].id,id);
-    assert_eq!(before.agents.iter().find(|a| a.id==AGENT).unwrap().availability,"busy");
-    s.control(AGENT,Availability::Paused).unwrap(); assert_eq!(s.tick().unwrap(),0);
-    s.control(AGENT,Availability::Idle).unwrap(); assert_eq!(s.tick().unwrap(),1);
-    assert_eq!(s.tick().unwrap(),0); drop(s);
-    let mut s = Store::open(&path).unwrap(); let after = s.snapshot(AGENT,None).unwrap();
-    assert_eq!(after.messages.len(),2); assert_eq!(after.messages[0].state,"delivered");
-    assert_eq!(after.messages[1].reply_to,Some(id)); assert_eq!(after.messages[1].sender,"simulator");
-    assert_eq!(s.send(AGENT,"request-0001","hello").unwrap(),id);
-    assert_eq!(s.tick().unwrap(),0);
+    drop(Store::open(&path).unwrap());
+    let c = Connection::open(&path).unwrap();
+    c.execute("INSERT INTO messages(agent_id,sender,body,state,request_id) VALUES ('codex-app-coord','user','kept','queued','request-0001')", []).unwrap();
+    c.execute("INSERT INTO manual_reviews(path,sha256,checks) VALUES ('/d/pr.md',?1,'tests_run')", ["a".repeat(64)]).unwrap();
+    drop(c);
+    for _ in 0..2 { drop(Store::open(&path).unwrap()); }
+    let c = Connection::open(&path).unwrap();
+    let body: String = c.query_row("SELECT body FROM messages WHERE request_id='request-0001'", [], |r| r.get(0)).unwrap();
+    let label: i64 = c.query_row("SELECT count(*) FROM manual_reviews WHERE path='/d/pr.md'", [], |r| r.get(0)).unwrap();
+    let roster: i64 = c.query_row("SELECT count(*) FROM agents", [], |r| r.get(0)).unwrap();
+    assert_eq!((body.as_str(), label, roster), ("kept", 1, 14));
 }
 
 #[test]
@@ -50,52 +41,10 @@ fn two_providers_have_valid_explicit_parentage() {
 }
 
 #[test]
-fn concurrent_retries_and_ticks_do_not_duplicate_replies() {
-    let t=tempfile::tempdir().unwrap(); let path=t.path().join("state.db");
-    drop(Store::open(&path).unwrap());
-    let barrier=Arc::new(Barrier::new(4));
-    let handles:Vec<_>=(0..4).map(|_| {let path=path.clone();let barrier=barrier.clone();std::thread::spawn(move|| {
-        let mut s=Store::open(&path).unwrap(); barrier.wait();
-        for i in 0..20 { s.send(AGENT,&format!("request-{i:04}"),&format!("message{i}")).unwrap(); s.tick().unwrap(); }
-    })}).collect();
-    for h in handles { h.join().unwrap(); }
-    let mut s=Store::open(&path).unwrap(); while s.tick().unwrap()>0 {}
-    let snapshot=s.snapshot(AGENT,None).unwrap(); assert_eq!(snapshot.messages.len(),40);
-    let user:Vec<_>=snapshot.messages.iter().filter(|m|m.sender=="user").collect();
-    let reply:Vec<_>=snapshot.messages.iter().filter(|m|m.sender=="simulator").collect();
-    assert_eq!(user.len(),20); assert_eq!(reply.len(),20);
-    for m in user { assert_eq!(reply.iter().filter(|r|r.reply_to==Some(m.id)).count(),1); }
-}
-
-#[test]
 fn simultaneous_first_open_seeds_once() {
     let t=tempfile::tempdir().unwrap();let path=t.path().join("state.db"); let barrier=Arc::new(Barrier::new(4));
     let handles:Vec<_>=(0..4).map(|_| {let path=path.clone();let barrier=barrier.clone();std::thread::spawn(move||{barrier.wait();Store::open(&path).unwrap().agents().unwrap().len()})}).collect();
     for h in handles {assert_eq!(h.join().unwrap(),14);}
-}
-
-#[test]
-fn history_pages_use_stable_ids_even_with_identical_timestamps() {
-    let t=tempfile::tempdir().unwrap();let path=t.path().join("state.db");let mut s=Store::open(&path).unwrap();
-    for i in 0..205 { s.send(AGENT,&format!("request-{i:04}"),&format!("message{i}")).unwrap(); }
-    let c=Connection::open(&path).unwrap();c.execute("UPDATE messages SET created_at='2026-11-21T00:00:00Z'",[]).unwrap();
-    let mut cursor=None;let mut ids=Vec::new();
-    loop { let p=s.snapshot(AGENT,cursor).unwrap();assert!(p.messages.len()<=100);
-        assert!(p.messages.windows(2).all(|p|p[0].id<p[1].id));
-        cursor=p.messages.first().map(|m|m.id);ids.extend(p.messages.iter().map(|m|m.id)); if !p.has_more {break;}
-    }
-    ids.sort();ids.dedup();assert_eq!(ids,(1..=205).collect::<Vec<_>>());
-}
-
-#[test]
-fn invalid_payloads_do_not_create_messages() {
-    let t=tempfile::tempdir().unwrap();let mut s=Store::open(&t.path().join("state.db")).unwrap();
-    for (recipient,id,body) in [(AGENT,"request-0001","  "),(AGENT,"bad","hello"),("missing","request-0001","hello"),(AGENT,"request-0001;","hello")] {assert!(s.send(recipient,id,body).is_err());}
-    assert!(s.send(AGENT,"request-0001",&"x".repeat(8001)).is_err());
-    assert!(s.snapshot("missing",None).is_err());assert!(s.control("missing",Availability::Idle).is_err());
-    assert!(s.snapshot(AGENT,None).unwrap().messages.is_empty());
-    s.send(AGENT,"request-0001","<script>alert(1)</script>").unwrap();
-    assert_eq!(s.snapshot(AGENT,None).unwrap().messages[0].body,"<script>alert(1)</script>");
 }
 
 #[test]

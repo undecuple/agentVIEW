@@ -1,7 +1,7 @@
-//! Read-only git view. Shows branch, ahead/behind, changed files, recent commits and an identity check for the
-//! repositories that contain allow-listed paths. It runs only the fixed `git` commands listed in `run()`'s callers
-//! below (status, log, config reads), never with a user-chosen argument, and never writes anything: no add, commit,
-//! fetch, pull, push, checkout or config change.
+//! Read-only git reads for one session's folder (Sessions › changes): changed files and the commits made since the
+//! session started. It runs only the fixed `git` commands listed in `run()`'s callers below (status, log, one config
+//! listing), never with a user-chosen argument, and never writes anything: no add, commit, fetch, pull, push, checkout
+//! or config change. `denied_name` is shared by other read-only views.
 //!
 //! Trust model, the same one git uses: the config of a repository you own is trusted (status semantics, refs, index,
 //! attributes, includes). The app only stops git from starting programs that a plain read does not need, and refuses
@@ -16,13 +16,12 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const OUT_CAP: usize = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(5);
 const MAX_FILES: usize = 300;
-const MAX_COMMITS: usize = 15;
 
 /// Switched off on every call. `core.fsmonitor` is empty rather than `false`: Git 2.35.1 and earlier take `false` as a hook
 /// path to run, while every version reads an empty value as "no fsmonitor".
@@ -39,24 +38,13 @@ const NO_GIT: &str = "No trusted git found: no absolute PATH folder holds a git 
 const NOT_OWNED: &str = "This repository is not shown: its folder or git folder is not owned by you";
 const OUTSIDE: &str = "This repository is not shown: its .git file or commondir points outside its own git folder (only linked worktrees and submodules are followed)";
 const PARTIAL: &str = "This repository is not shown: it is a partial clone, and this git (older than 2.45, no --no-lazy-fetch) cannot be stopped from fetching missing objects";
-const CONFIG_GET_FAILED: &str = "The identity check is off: user.name or user.email could not be read.";
 const LOG_FAILED: &str = "Commits could not be read: git log failed, timed out or printed more than 1 MB.";
 const NO_CONFIG: &str = "This repository is not shown: its git config is missing or cannot be read";
 const CONFIG_UNREAD: &str = "This repository is not shown: its git config could not be checked for filter commands";
 const INCOMPLETE: &str = "Incomplete: git status printed more than 1 MB, so only part of the list is shown.";
 
-#[derive(Serialize)]
-pub struct RepoEntry { path: String, name: String }
 #[derive(Serialize, Default, PartialEq, Debug)]
 pub struct ChangedFile { path: String, state: String }
-#[derive(Serialize)]
-pub struct CommitRow { id: String, author: String, date: String, subject: String, identity_ok: bool }
-#[derive(Serialize)]
-pub struct RepoView {
-    path: String, branch: String, upstream: Option<String>, ahead: Option<u32>, behind: Option<u32>, detached: bool,
-    changed: Vec<ChangedFile>, changed_total: usize, hidden_by_policy: usize, untracked_total: usize, conflicted: usize,
-    commits: Vec<CommitRow>, local_name: Option<String>, local_email: Option<String>, identity_mismatch: usize, note: String,
-}
 
 /// How one git call ended: read to the end of its output (with its exit code), stopped at the size cap, or failed.
 #[derive(Debug, PartialEq)]
@@ -254,8 +242,8 @@ fn log_out(status: &[u8], r: Run) -> Option<Vec<u8>> {
     }
 }
 /// The view's note: what went wrong first, then the plain read-only line.
-fn note(cut: bool, log_failed: bool, config_failed: bool, ok: &str) -> String {
-    let parts: Vec<&str> = [(cut, INCOMPLETE), (log_failed, LOG_FAILED), (config_failed, CONFIG_GET_FAILED)].into_iter().filter(|p| p.0).map(|p| p.1).collect();
+fn note(cut: bool, log_failed: bool, ok: &str) -> String {
+    let parts: Vec<&str> = [(cut, INCOMPLETE), (log_failed, LOG_FAILED)].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if parts.is_empty() { ok.to_string() } else { parts.join(" ") }
 }
 fn status(l: &Layout) -> Result<(Vec<u8>, bool), String> { let f = filter_overrides(l)?; status_out(git(l, &f, &STATUS)) }
@@ -264,30 +252,6 @@ pub(crate) fn denied_name(path: &str, cfg: &Config) -> bool {
     path.split('/').any(|part| !part.is_empty() && cfg.deny.iter().any(|d| policy::glob_match(d, part)))
 }
 
-/// Repositories that contain an allow-listed path (looked for up to eight folders up). Each must resolve, pass the deny names and have a `.git` folder.
-fn repos(cfg: &Config) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    for a in &cfg.allow {
-        let mut cur = std::fs::canonicalize(a).ok();
-        for _ in 0..9 {
-            let Some(p) = cur else { break };
-            if p.join(".git").is_dir() {
-                if p.to_str().is_some_and(|s| !denied_name(s, cfg)) && !out.contains(&p) { out.push(p); }
-                break;
-            }
-            cur = p.parent().map(Path::to_path_buf);
-        }
-    }
-    out.sort();
-    out
-}
-
-#[tauri::command(async)]
-pub fn git_repos(window: tauri::WebviewWindow, cfg: tauri::State<Arc<Config>>) -> Result<Vec<RepoEntry>, String> {
-    super::authorized(&window)?;
-    let cfg = super::docshare::viewer_config(&cfg); // allowlist.toml plus the folders shared on the Documents page
-    Ok(repos(&cfg).into_iter().take(50).map(|p| { let s = p.to_string_lossy().into_owned(); RepoEntry { name: policy::short(&s), path: s } }).collect())
-}
 /// Parse `git status --porcelain=v2 --branch -z`.
 fn parse_status(raw: &[u8]) -> (String, Option<String>, Option<u32>, Option<u32>, bool, Vec<ChangedFile>, usize, usize) {
     let text = String::from_utf8_lossy(raw);
@@ -315,50 +279,6 @@ fn parse_status(raw: &[u8]) -> (String, Option<String>, Option<u32>, Option<u32>
         } else if let Some(p) = rec.strip_prefix("? ") { untracked += 1; files.push(ChangedFile { path: p.to_string(), state: "??".into() }); }
     }
     (branch, upstream, ahead, behind, detached, files, untracked, conflicted)
-}
-
-#[tauri::command(async)]
-pub fn git_status(window: tauri::WebviewWindow, cfg: tauri::State<Arc<Config>>, path: String) -> Result<RepoView, String> {
-    super::authorized(&window)?;
-    let cfg = super::docshare::viewer_config(&cfg); // allowlist.toml plus the folders shared on the Documents page
-    let repo = repos(&cfg).into_iter().find(|p| p.to_string_lossy() == path).ok_or("That folder is not a repository containing an allowed path")?;
-    repo_view(&repo, path, &cfg)
-}
-
-fn repo_view(repo: &Path, path: String, cfg: &Config) -> Result<RepoView, String> {
-    let l = layout(repo, me())?;
-    let (raw, cut) = status(&l)?;
-    let (branch, upstream, ahead, behind, detached, mut files, untracked_total, conflicted) = parse_status(&raw);
-    let before = files.len();
-    files.retain(|f| !denied_name(&f.path, cfg));
-    let hidden_by_policy = before - files.len();
-    let changed_total = files.len();
-    files.truncate(MAX_FILES);
-    for f in &mut files { f.path = policy::redact(&f.path).chars().take(200).collect(); }
-    // Exit 1 with no output is "not set"; anything else that is not a clean read turns the identity check off and says so.
-    let cfg_get = |key: &str| match git(&l, &[], &["config", "--local", "--get", key]) {
-        Run::Exit(0, b) => Ok(Some(String::from_utf8_lossy(&b).trim().chars().take(120).collect::<String>()).filter(|s| !s.is_empty())),
-        Run::Exit(1, b) if b.is_empty() => Ok(None),
-        _ => Err(()),
-    };
-    let (name, email) = (cfg_get("user.name"), cfg_get("user.email"));
-    let cfg_failed = name.is_err() || email.is_err();
-    let (local_name, local_email) = (name.ok().flatten(), email.ok().flatten().filter(|_| !cfg_failed));
-    let n = format!("-n{MAX_COMMITS}");
-    let log = log_out(&raw, git(&l, &[], &["log", &n, "--no-color", "--no-ext-diff", "--no-textconv", "--format=%h%x1f%an%x1f%ae%x1f%ce%x1f%as%x1f%s%x1e"]));
-    let mut commits = Vec::new();
-    let mut identity_mismatch = 0;
-    for rec in String::from_utf8_lossy(log.as_deref().unwrap_or_default()).split('\x1e') {
-        let f: Vec<&str> = rec.trim_start_matches('\n').split('\x1f').collect();
-        if f.len() != 6 { continue; }
-        let ok = local_email.as_deref().map_or(true, |e| f[2] == e && f[3] == e);
-        if !ok { identity_mismatch += 1; }
-        commits.push(CommitRow { id: f[0].chars().take(12).collect(), author: f[1].chars().take(60).collect(), date: f[4].chars().take(10).collect(),
-            subject: policy::redact(f[5]).chars().take(160).collect(), identity_ok: ok });
-    }
-    Ok(RepoView { path, branch, upstream, ahead, behind, detached, changed: files, changed_total, hidden_by_policy, untracked_total, conflicted,
-        commits, local_name, local_email, identity_mismatch,
-        note: note(cut, log.is_none(), cfg_failed, "Read-only. Runs only git status, git log and three git config reads. Nothing is staged, committed, fetched or pushed.") })
 }
 
 #[derive(Serialize)]
@@ -405,7 +325,7 @@ pub(crate) fn changes_in(dir: &Path, cfg: &Config, since_s: Option<i64>) -> Resu
         commits.push(SinceCommit { id: f[0].chars().take(12).collect(), date: f[1].chars().take(10).collect(), subject: policy::redact(f[2]).chars().take(160).collect() });
     }
     Ok(SessionChanges { repo: policy::short(&repo.to_string_lossy()), branch, files, total, hidden_by_policy, commits, since_s,
-        note: note(cut, log.is_none(), false, "Read-only: git status and git log only. Nothing is staged, committed or changed.") })
+        note: note(cut, log.is_none(), "Read-only: git status and git log only. Nothing is staged, committed or changed.") })
 }
 
 #[cfg(test)]
@@ -459,9 +379,9 @@ u UU N... 1 2 3 4 a b c conflict.txt\0? new file.txt\0";
     fn plain(d: &Path, a: &[&str]) { let _ = Command::new("git").arg("-C").arg(d).args(a).stdin(Stdio::null()).output().unwrap(); }
     fn stat_dirty(d: &Path) { std::thread::sleep(Duration::from_millis(1100)); std::fs::write(d.join("a.txt"), "3").unwrap(); let b = std::fs::read(d.join("b.txt")).unwrap(); std::fs::write(d.join("b.txt"), b).unwrap(); }
 
-    /// The app's reads for both views: Git view (status, config, log with author/committer format) and Changes (status, log since).
-    fn app_reads(d: &Path) -> (RepoView, SessionChanges) {
-        (repo_view(d, d.to_string_lossy().into(), &Config::default()).expect("Git view"), changes_in(d, &Config::default(), Some(3600 * 24 * 365 * 10)).expect("Changes"))
+    /// The app's reads for the Changes panel: the filter listing, status, and log since.
+    fn app_reads(d: &Path) -> SessionChanges {
+        changes_in(d, &Config::default(), Some(3600 * 24 * 365 * 10)).expect("Changes")
     }
     const HELPERS: [&str; 6] = ["fsmonitor", "hook", "pager", "external", "textconv", "gpg"];
 
@@ -491,9 +411,9 @@ u UU N... 1 2 3 4 a b c conflict.txt\0? new file.txt\0";
         plain(&d, &["log", "-p", "-n1"]); assert!(ran(&tools, "textconv"), "plain log -p runs the textconv driver from .gitattributes");
         for n in HELPERS { std::fs::remove_file(tools.join(format!("{n}.ran"))).unwrap(); }
         stat_dirty(&d);
-        let (v, c) = app_reads(&d);
+        let c = app_reads(&d);
         assert!(c.files.contains(&ChangedFile { path: "a.txt".into(), state: ".M".into() }), "{:?}", c.files);
-        assert_eq!((v.commits[0].subject.as_str(), c.commits[0].subject.as_str()), ("signed", "signed"));
+        assert_eq!(c.commits[0].subject, "signed");
         for n in HELPERS { assert!(!ran(&tools, n), "{n} must not run from the app's reads"); }
         let _ = std::fs::remove_dir_all(&d); let _ = std::fs::remove_dir_all(&tools);
     }
@@ -507,7 +427,7 @@ u UU N... 1 2 3 4 a b c conflict.txt\0? new file.txt\0";
         assert!(ran(&tools, "clean") && ran(&tools, "process"), "plain status runs the clean and process filters on stat-dirty tracked files");
         for n in ["clean", "process"] { std::fs::remove_file(tools.join(format!("{n}.ran"))).unwrap(); }
         stat_dirty(&d); std::fs::write(d.join("c.dat"), "e").unwrap();
-        let (_, c) = app_reads(&d);
+        let c = app_reads(&d);
         assert!(c.files.iter().any(|f| f.path == "a.txt") && c.files.iter().any(|f| f.path == "c.dat"), "{:?}", c.files);
         for n in ["clean", "smudge", "process"] { assert!(!ran(&tools, n), "{n} must not run"); }
         let _ = std::fs::remove_dir_all(&d); let _ = std::fs::remove_dir_all(&tools);

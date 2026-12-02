@@ -73,20 +73,11 @@
     $('show-flow').click();
     await until(()=>$('tasks-body').textContent.includes('60 + 400 cached'),'tasks table shows fresh tokens with the cache read apart');
     assert(!$('tasks-body').textContent.includes('sk-ant'),'tasks table: no key');
-    // The Flow page no longer shows the project board or the queues; their commands are kept and checked directly.
+    // No page shows the project boards or the queues; the board files are still read for the opt-in blocked-card alert.
     assert(!$('board-cols')&&!$('queues-card'),'Flow has no board or queues card');
-    assert((await invoke('kanban_projects')).some(p=>p.name==='proj-a'),'board project listed');
-    {const b=await invoke('kanban_board',{project:'proj-a'}),card=id=>b.cards.find(c=>c.id===id);
-     assert(card('T-1')?.col==='active'&&card('T-2')?.col==='blocked','cards in their columns (newest line wins)');
-     assert(card('T-1').title.includes('Write tests')&&card('T-1').note.includes('half done'),'title kept and note kept');
-     assert(card('T-3')&&Date.now()/1000-card('T-3').t>3600,'an active card with no update for an hour is reported with its time');
-     assert(!JSON.stringify(b.cards).includes('ignored'),'a line with an invalid id is ignored');
-     assert(b.instruction.includes('>> "')&&b.instruction.includes('not an approval'),'agent instruction offered');}
     await until(async()=>(await invoke('attention_list',{})).some(a=>a.kind==='board'&&a.text.includes('Deploy')&&a.text.includes('is blocked')),'a blocked card is listed (opt-in)');
     assert(!(await invoke('attention_list',{})).some(a=>a.kind==='board'&&a.text.includes('Old active')),'only blocked cards alert');
     assert(await invoke('kanban_alert',{}),'the opt-in alert is still on');
-    {const q=(await invoke('queues_view')).find(q=>q.name==='gpu');assert(q&&q.running.some(r=>r.id==='run-1'&&r.over),'queue: a running job past its estimate is marked');
-     assert(q.waiting.map(r=>r.id).join()==='w-1,w-2','waiting jobs in scheduler order');assert(q.reserved.some(r=>(r.note||'').includes('quiet run')),'reservation kept');}
     $('show-overview').click();
     await until(()=>$('away-toggle').textContent==="I'm stepping away",'away button starts off');
     $('away-toggle').click();
@@ -95,7 +86,6 @@
     assert($('away-list').textContent.includes('Use library A or B?')&&$('away-list').textContent.includes('A / B'),'question and options shown');
     assert($('away-instr').value.includes('AWAY MODE is ON')&&$('away-instr').value.includes('not an approval')&&$('away-hook').value.includes('UserPromptSubmit'),'instruction and hook shown');
     $('away-seen').click();await until(()=>!$('away-list').querySelector('[data-id=Q-1]'),'marked as seen hides the list');
-    let badp=false;try{await invoke('kanban_board',{project:'../x'});}catch{badp=true;}assert(badp,'project names are validated');
     report('result','pass');
   }catch(e){report('result','fail:'+e.message);}
 })();

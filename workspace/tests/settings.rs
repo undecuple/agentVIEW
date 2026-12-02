@@ -173,11 +173,13 @@ fn duplicate_keys_require_recovery_and_any_future_version_stays_read_only(){
 
 #[test]
 fn invalid_current_settings_recover_without_exposing_raw_values_and_workspace_data_survives(){
-    let (_temp,path,mut store)=fixture();store.send("codex-app-coord","settings-request-1","Synthetic retained message").unwrap();
+    let (_temp,path,mut store)=fixture();
+    rusqlite::Connection::open(&path).unwrap().execute("INSERT INTO messages(agent_id,sender,body,state,request_id) VALUES ('codex-app-coord','user','Synthetic retained message','queued','settings-request-1')",[]).unwrap();
     let mut settings=serde_json::to_value(AppSettings::default()).unwrap();settings["preferred_provider"]=json!("PRIVATE_SYNTHETIC_VALUE");
     seed(&path,1,1,&json!({"version":1,"settings":settings}).to_string());let snapshot=store.settings_snapshot().unwrap();
     assert_eq!(snapshot.recovery,Some(SettingsRecovery::InvalidSettings));assert!(!serde_json::to_string(&snapshot).unwrap().contains("PRIVATE_SYNTHETIC_VALUE"));
-    store.settings_reset(1).unwrap();assert_eq!(store.snapshot("codex-app-coord",None).unwrap().messages.len(),1);
+    store.settings_reset(1).unwrap();
+    let kept:i64=rusqlite::Connection::open(&path).unwrap().query_row("SELECT count(*) FROM messages WHERE agent_id='codex-app-coord'",[],|r|r.get(0)).unwrap();assert_eq!(kept,1);
     assert_eq!(store.agents().unwrap().len(),14);
 }
 

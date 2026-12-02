@@ -4,7 +4,6 @@
   const report=(k,v)=>{new Image().src=`/__workspace-report?${k}=${encodeURIComponent(v)}`;};
   const assert=(condition,label)=>{if(!condition)throw Error(label);report('check',label);};
   async function until(fn,label) {for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(`timeout ${label}; notice=${$('notice')?.textContent}`);}
-  const snap=()=>invoke('workspace_snapshot',{agentId:'codex-app-coord'});
   try {
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
     // The Board is the startup page (the one-time welcome may open over it on a first run with nothing set up).
@@ -88,19 +87,14 @@
       report('capture','usage');await new Promise(r=>setTimeout(r,1400));
       AppNav.navigate('board');report('capture','board');await new Promise(r=>setTimeout(r,1400));
     }
-    // The stored demo conversations stay in the database and their commands stay registered (no page shows them now).
-    const s=await snap();
+    // The demo conversation commands are unregistered; their table stays in the database (checked by the workspace crate tests).
+    // A missing-argument error would also throw, so only Tauri's unknown-command or ACL rejection counts as removed. That alone
+    // cannot tell an unregistered command from a denied one: the app crate's unit test checks that all 13 are absent from the
+    // manifest, generate_handler!, the command functions, the capability and the permission files.
+    for(const c of ['workspace_snapshot','workspace_send','workspace_control','workspace_tick','review_files','review_load','review_mark','review_clear','git_repos','git_status','kanban_projects','kanban_board','queues_view']){let why='it still answers';try{await invoke(c,{});}catch(e){why=String(e&&e.message||e);}assert(/not allowed by ACL|not found|not allowed\. Command not found/.test(why)&&!/missing required key|invalid args/.test(why),`${c} is no longer a command (got: ${why})`);}
     if(TEST_PHASE==='first') {
-      assert(s.messages.length===0,'isolated new conversation');
-      await invoke('workspace_control',{agentId:'codex-app-coord',availability:'busy'});
-      await invoke('workspace_send',{agentId:'codex-app-coord',requestId:'stored-0001',body:'Stored before restart'});
-      assert((await snap()).messages[0].state==='queued','busy recipient remains queued');
       report('phase','first-restart-ready');
     } else {
-      assert(s.messages.length===1&&s.messages[0].state==='queued','stored message survives process restart');
-      assert(s.agents.find(a=>a.id==='codex-app-coord').availability==='busy','availability survives process restart');
-      await invoke('workspace_control',{agentId:'codex-app-coord',availability:'idle'});await invoke('workspace_tick');
-      const delivered=await snap();assert(delivered.messages.length===2&&delivered.messages[0].state==='delivered'&&delivered.messages[1].reply_to===delivered.messages[0].id,'exactly one reply to the stored message');
       report('phase','restart-preview'); await new Promise(r=>setTimeout(r,2500));
       // The document window has no entry point in the UI any more; the command still opens it, and it must deny every command.
       await invoke('workspace_open_docs');

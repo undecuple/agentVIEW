@@ -79,11 +79,6 @@ sig="$run/data/signals/claude-notify.jsonl"
   printf '{"t":%s,"id":"T-2","col":"blocked","title":"Deploy","by":"worker-2","note":"needs review"}\n' "$n" >> "$kb"
   printf '{"t":%s,"id":"T-3","col":"active","title":"Old active","by":"worker-3"}\n' "$((n-7200))" >> "$kb"
   printf '{"t":%s,"id":"bad id","col":"active","title":"ignored"}\n' "$n" >> "$kb"
-  mkdir -p "$run/data/queues"; chmod 700 "$run/data/queues"; qf="$run/data/queues/gpu.jsonl"; n=$(date +%s)
-  printf '{"t":%s,"id":"run-1","ev":"running","who":"proj-a","est_min":10,"slot":"0"}\n' "$((n-1200))" >> "$qf"
-  printf '{"t":%s,"id":"w-2","ev":"queued","who":"proj-c","est_min":5,"pos":2,"since":%s}\n' "$n" "$((n-60))" >> "$qf"
-  printf '{"t":%s,"id":"w-1","ev":"queued","who":"proj-b","est_min":40,"pos":1,"since":%s,"note":"long probe"}\n' "$n" "$((n-300))" >> "$qf"
-  printf '{"t":%s,"id":"res","ev":"reserved","who":"owner-x","note":"quiet run","until":%s}\n' "$n" "$((n+600))" >> "$qf"
   mkdir -p "$run/data/decisions"; chmod 700 "$run/data/decisions"; df="$run/data/decisions/pending.jsonl"; n=$(date +%s)
   printf '{"t":%s,"id":"Q-1","ev":"ask","f":"worker-1","p":"proj-a","q":"Use library A or B?","o":["A","B"]}\n' "$((n-20))" >> "$df"
   printf '{"t":%s,"id":"Q-2","ev":"ask","f":"worker-2","q":"Push now?"}\n' "$((n-10))" >> "$df"

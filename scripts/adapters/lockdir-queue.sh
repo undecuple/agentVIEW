@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turns a lock folder into a queue file that agentVIEW's "Queues" card shows. Read-only for the lock folder; it only writes OUT_FILE (atomically).
+# Turns a lock folder into a queue file for other tools (agentVIEW no longer reads it). Read-only for the lock folder; it only writes OUT_FILE (atomically).
 # usage: lockdir-queue.sh LOCK_DIR NAME OUT_FILE      (OUT_FILE = <app data>/queues/NAME.jsonl)
 # Reads, if present, in LOCK_DIR:
 #   NAME.history   lines "start EPOCH SLOT EST_MIN PROJECT PID" and "end EPOCH PID"  -> running (the newest start per slot that has not ended)

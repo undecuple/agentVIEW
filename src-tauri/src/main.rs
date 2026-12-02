@@ -2,13 +2,12 @@
 #[cfg(all(feature = "e2e", not(debug_assertions)))]
 compile_error!("the e2e feature is test-only and must never be built in a release profile");
 use agent_app_core::{handle, Config};
-use agent_app_workspace::{Availability, Snapshot, Store};
+use agent_app_workspace::Store;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{http::Response, webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod docshare;
-mod review;
 mod notes;
 mod claude_config;
 mod gitview;
@@ -26,7 +25,6 @@ mod limits;
 mod machine;
 mod mailbox;
 mod projwrite;
-mod queues;
 mod claude_settings;
 mod claude_memory;
 mod bundle;
@@ -63,22 +61,6 @@ fn with_store<T>(window: &tauri::WebviewWindow, state: &WorkspaceState, f: impl 
     f(&mut store)
 }
 
-#[tauri::command]
-fn workspace_snapshot(window: tauri::WebviewWindow, state: tauri::State<WorkspaceState>, agent_id: String, before: Option<i64>) -> Result<Snapshot,String> {
-    with_store(&window, &state, |s| s.snapshot(&agent_id,before))
-}
-#[tauri::command]
-fn workspace_send(window: tauri::WebviewWindow, state: tauri::State<WorkspaceState>, agent_id: String, request_id: String, body: String) -> Result<i64,String> {
-    with_store(&window, &state, |s| s.send(&agent_id,&request_id,&body))
-}
-#[tauri::command]
-fn workspace_control(window: tauri::WebviewWindow, state: tauri::State<WorkspaceState>, agent_id: String, availability: Availability) -> Result<(),String> {
-    with_store(&window, &state, |s| s.control(&agent_id,availability))
-}
-#[tauri::command]
-fn workspace_tick(window: tauri::WebviewWindow, state: tauri::State<WorkspaceState>) -> Result<usize,String> {
-    with_store(&window, &state, Store::tick)
-}
 #[tauri::command]
 fn workspace_open_docs(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(),String> {
     authorized(&window)?;
@@ -199,7 +181,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![workspace_snapshot, workspace_send, workspace_control, workspace_tick, workspace_open_docs, live::live_probe, live::live_tools, live::live_forget_tool, live::live_snapshot, live::live_follow_check, live::live_use_conversation, live::live_create, live::live_set_remote, live::live_rename, live::live_remove, docshare::docs_list, docshare::docs_check, docshare::docs_add, docshare::docs_remove, docshare::docs_read, live::live_activity, live::live_states, live::live_stop_all, review::review_files, review::review_load, review::review_mark, review::review_clear, notes::notes_list, claude_config::claude_config_view, gitview::git_repos, gitview::git_status, rclone::rclone_remotes, rclone::rclone_backup, notify::webhook_status, notify::webhook_save, notify::webhook_clear, notify::webhook_test, timelog::time_report, hooksignal::claude_hook_status, hooksignal::codex_hook_status, filesaccess::files_access_status, filesaccess::files_access_report, tasks::tasks_status, tasks::tasks_report, tasks::workflows_report, subagents::subagents_report, background::app_quit, limits::claude_limits_status, machine::machine_status, live::session_changes, projwrite::project_file_preview, kanban::kanban_projects, kanban::kanban_board, kanban::kanban_alert, queues::queues_view, away::away_status, mailbox::mailbox_status, mailbox::mailbox_list, projwrite::project_file_write, notify::timeline_list, notify::attention_list, notify::desktop_notify, notify::wait_alert, claude_settings::claude_settings_view, claude_settings::claude_inventory, claude_memory::claude_memory_list, claude_memory::claude_memory_read, claude_memory::claude_sessions_list, notes::notes_get, notes::notes_save, notes::notes_delete, notes::notes_revision, notes::notes_render, bundle::bundle_export, bundle::bundle_list, bundle::bundle_preview, bundle::bundle_import, live::live_start, live::live_read, live::live_write, live::live_resize, live::live_stop, live::usage_snapshot, live::usage_refresh, settings::app_settings_snapshot, settings::app_settings_save, settings::app_settings_reset, settings::app_settings_apply, settings::app_about, settings::app_diagnostics_export])
+        .invoke_handler(tauri::generate_handler![workspace_open_docs, live::live_probe, live::live_tools, live::live_forget_tool, live::live_snapshot, live::live_follow_check, live::live_use_conversation, live::live_create, live::live_set_remote, live::live_rename, live::live_remove, docshare::docs_list, docshare::docs_check, docshare::docs_add, docshare::docs_remove, docshare::docs_read, live::live_activity, live::live_states, live::live_stop_all, notes::notes_list, claude_config::claude_config_view, rclone::rclone_remotes, rclone::rclone_backup, notify::webhook_status, notify::webhook_save, notify::webhook_clear, notify::webhook_test, timelog::time_report, hooksignal::claude_hook_status, hooksignal::codex_hook_status, filesaccess::files_access_status, filesaccess::files_access_report, tasks::tasks_status, tasks::tasks_report, tasks::workflows_report, subagents::subagents_report, background::app_quit, limits::claude_limits_status, machine::machine_status, live::session_changes, projwrite::project_file_preview, kanban::kanban_alert, away::away_status, mailbox::mailbox_status, mailbox::mailbox_list, projwrite::project_file_write, notify::timeline_list, notify::attention_list, notify::desktop_notify, notify::wait_alert, claude_settings::claude_settings_view, claude_settings::claude_inventory, claude_memory::claude_memory_list, claude_memory::claude_memory_read, claude_memory::claude_sessions_list, notes::notes_get, notes::notes_save, notes::notes_delete, notes::notes_revision, notes::notes_render, bundle::bundle_export, bundle::bundle_list, bundle::bundle_preview, bundle::bundle_import, live::live_start, live::live_read, live::live_write, live::live_resize, live::live_stop, live::usage_snapshot, live::usage_refresh, settings::app_settings_snapshot, settings::app_settings_save, settings::app_settings_reset, settings::app_settings_apply, settings::app_about, settings::app_diagnostics_export])
         .register_uri_scheme_protocol("workspace", move |_ctx,req| {
             #[cfg(feature="workspace-e2e")]
             eprintln!("WORKSPACE_REQUEST {}",req.uri());
@@ -293,6 +275,42 @@ mod title_tests {
         for bad in ["", "(0) agentVIEW · Agent workspace", "(1000) agentVIEW · Agent workspace", "(x) agentVIEW · Agent workspace",
                     "(1)agentVIEW · Agent workspace", "(1) agentVIEW · Agent workspace!", "Login required", "(-1) agentVIEW · Agent workspace"] {
             assert_eq!(page_title(bad), None, "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use std::collections::BTreeSet;
+    /// The commands of the removed review, Git, Queues, board and demo pages.
+    const REMOVED: [&str; 13] = ["workspace_snapshot", "workspace_send", "workspace_control", "workspace_tick", "review_files", "review_load", "review_mark",
+        "review_clear", "git_repos", "git_status", "kanban_projects", "kanban_board", "queues_view"];
+    fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str { let a = text.find(start).expect(start) + start.len(); &text[a..a + text[a..].find(end).expect(end)] }
+    fn src(name: &str) -> String { std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).expect(name) }
+    /// Every place a command is named: the app manifest (build.rs), generate_handler!, the #[tauri::command] functions, the
+    /// workspace capability and the permission files. All five must list the same 77 commands, and none of the removed 13.
+    #[test] fn removed_commands_are_absent_from_every_registration() {
+        let manifest: BTreeSet<String> = between(&src("build.rs"), ".commands(&[", "])").split('"').skip(1).step_by(2).map(String::from).collect();
+        let handler: BTreeSet<String> = between(&src("src/main.rs"), "generate_handler![", "]").split(',')
+            .map(|p| p.trim().rsplit("::").next().unwrap().to_string()).filter(|s| !s.is_empty()).collect();
+        let mut functions = BTreeSet::new();
+        for entry in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !(line.starts_with("#[tauri::command") && line.trim_end().ends_with(']')) { continue; }
+                let f = lines[i + 1..].iter().find_map(|l| format!(" {l}").split_once(" fn ").map(|(_, f)| f.to_string())).expect("command function");
+                functions.insert(f[..f.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap()].to_string());
+            }
+        }
+        let capability: BTreeSet<String> = between(&src("capabilities/workspace.json"), "\"permissions\"", "]").split('"')
+            .filter_map(|p| p.strip_prefix("allow-")).map(|p| p.replace('-', "_")).collect();
+        let permissions: BTreeSet<String> = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("permissions/autogenerated")).unwrap()
+            .filter_map(|e| e.unwrap().file_name().to_str()?.strip_suffix(".toml").map(String::from)).collect();
+        for (place, names) in [("build.rs", &manifest), ("generate_handler!", &handler), ("#[tauri::command]", &functions), ("capabilities/workspace.json", &capability), ("permissions/autogenerated", &permissions)] {
+            for gone in REMOVED { assert!(!names.contains(gone), "{gone} is still named in {place}"); }
+            assert_eq!(names.len(), 77, "{place} lists {} commands", names.len());
+            assert_eq!(names, &manifest, "{place} and build.rs list different commands");
         }
     }
 }

@@ -93,28 +93,9 @@ The Board (`ui/home.js`, the default startup page) draws `live_states`: one row 
 
 The attention queue flags sessions that ended with a non-zero exit or a signal, were interrupted, have unknown bootstrap, or are running with no output for over 10 minutes. "Stop all running" asks for a second click and then calls `live_stop_all`.
 
-## 5. Pre-PR review marking (commands only)
+## 5. Pre-PR review labels (stored only)
 
-The Pre-PR review page was taken out of the UI. The `review_*` commands and the stored labels remain until a later change unregisters them; this is what they do when called.
-
-```mermaid
-sequenceDiagram
-  participant UI as caller
-  participant R as review.rs
-  participant P as core::policy
-  participant S as Store
-  UI->>R: review_files
-  R->>P: list allow-listed .md/.markdown/.txt files (256 KiB cap)
-  R->>S: review_get per file (pending, stale or pass)
-  UI->>R: review_load(path)
-  R-->>UI: rendered draft, sha256, label state
-  UI->>R: review_mark(path, sha256, checks)
-  R->>P: re-read the file
-  R->>R: refuse if the hash differs from what the reader saw
-  R->>S: store the label (all 5 checks required)
-```
-
-The label is the reader's own note tied to one exact file text. It approves nothing.
+The Pre-PR review page and its `review_*` commands are gone. The `manual_reviews` table is still created on open and the stored labels are kept; nothing reads or writes them.
 
 ## 6. Notes and bundles
 
