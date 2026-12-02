@@ -236,3 +236,27 @@ fn two_providers_use_stored_tags_and_share_only_the_total_slot_limit() {
     assert!(Provider::parse("model-output-provider").is_err());
     manager.shutdown().unwrap();
 }
+
+#[test]
+fn probes_find_the_bound_codex_log_with_one_roster_wide_query() {
+    let fixture=Fixture::new("");let mut manager=fixture.manager();
+    let a=manager.create_for(Provider::Codex,"Codex A",&fixture.project).unwrap();
+    let b=manager.create_for(Provider::Codex,"Codex B",&fixture.project).unwrap();
+    let (a,b)=(manager.start(&a.id).unwrap(),manager.start(&b.id).unwrap());
+    terminal(&mut manager,&a,"READY:");terminal(&mut manager,&b,"READY:");
+    let codex_root=fixture.root.join("codex");
+    let day=codex_root.join("sessions/2026/11/22");fs::create_dir_all(&day).unwrap();
+    for (s,line) in [(&a,"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n"),(&b,"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n")] {
+        let native=s.provider_session_id.as_ref().unwrap();
+        let path=day.join(format!("rollout-2026-11-22T10-00-00-{native}.jsonl"));
+        fs::write(&path,line).unwrap();fs::set_permissions(&path,fs::Permissions::from_mode(0o600)).unwrap();
+        manager.connection.execute("UPDATE usage_sources SET path=?1 WHERE app_session_id=?2",[path.to_str().unwrap(),&s.id]).unwrap();
+    }
+    let roots=UsageRoots{claude:None,codex:Some(codex_root)};
+    let probes=manager.probes(&roots).unwrap();
+    let mut cache=TailCache::default();
+    let turn=|id:&str,cache:&mut TailCache| probes.iter().find(|p|p.info.id==id).unwrap().transcript(cache).map(|t|t.turn);
+    assert_eq!(turn(&a.id,&mut cache),Some(Turn::EndOfTurn));
+    assert_eq!(turn(&b.id,&mut cache),Some(Turn::Working));
+    manager.stop(&a.id,&a.generation).unwrap();manager.stop(&b.id,&b.generation).unwrap();
+}

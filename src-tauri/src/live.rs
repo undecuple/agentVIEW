@@ -144,8 +144,27 @@ pub async fn live_set_remote(window:tauri::WebviewWindow,state:tauri::State<'_,L
 pub async fn live_rename(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String,label:String)->Result<SessionInfo,String>{manager(window,&state,move|m|m.rename(&id,&label)).await}
 #[tauri::command]
 pub async fn live_remove(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String)->Result<(),String>{manager(window,&state,move|m|m.remove(&id)).await}
+/// Provider-log tails, read by byte offset outside the session manager lock (shared by the activity list, the state list
+/// and the notifier; its own lock, never held together with the manager's).
+static TAILS:Mutex<Option<agent_app_sessions::TailCache>>=Mutex::new(None);
+fn with_tails<T>(f:impl FnOnce(&mut agent_app_sessions::TailCache)->T)->Result<T,String>{
+    let mut g=TAILS.lock().map_err(|_| "Log reader unavailable")?;Ok(f(g.get_or_insert_with(Default::default)))
+}
+/// Roster copy under the manager lock (one exit check, one query, buffer handles); everything else runs after it is released.
+async fn probes(window:tauri::WebviewWindow,state:&LiveState)->Result<Vec<agent_app_sessions::Probe>,String>{manager(window,state,|m|m.probes(&usage_roots())).await}
 #[tauri::command]
-pub async fn live_activity(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<agent_app_sessions::Activity>,String>{manager(window,&state,|m|m.activity(&usage_roots())).await}
+pub async fn live_activity(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<agent_app_sessions::Activity>,String>{
+    let list=probes(window,&state).await?;
+    tauri::async_runtime::spawn_blocking(move||with_tails(|t|agent_app_sessions::activities(&list,t))).await.map_err(|_| "Activity read failed")?
+}
+/// Per session: needs_you, working, idle, stuck, stopped or refused, since when, a short reason and one redacted line of at
+/// most 80 characters from the terminal. Read-only; when unsure the state is working, never needs_you.
+#[tauri::command(async)]
+pub async fn live_states(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<super::attention::SessionState>,String>{
+    super::authorized(&window)?;
+    let list=probes(window,&state).await?;
+    tauri::async_runtime::spawn_blocking(move||with_tails(|t|super::attention::states(&list,t))).await.map_err(|_| "State read failed")?
+}
 #[tauri::command]
 pub async fn live_stop_all(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<usize,String>{manager(window,&state,|m|m.stop_all()).await}
 #[tauri::command]
@@ -289,8 +308,11 @@ pub async fn session_changes(window:tauri::WebviewWindow,state:tauri::State<'_,L
     let cfg=Arc::clone(&cfg);
     tauri::async_runtime::spawn_blocking(move||super::gitview::changes_in(std::path::Path::new(&dir),&cfg,since)).await.map_err(|_|"Could not read the changes".to_string())?
 }
+/// The manager lock covers only the launch check (no refresh or query while this launch runs); the bytes are copied after it is released.
 #[tauri::command]
-pub async fn live_read(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String,generation:String,offset:u64)->Result<ReadResult,String>{manager(window,&state,move|m|m.read(&id,&generation,offset)).await}
+pub async fn live_read(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String,generation:String,offset:u64)->Result<ReadResult,String>{
+    manager(window,&state,move|m|m.reader(&id,&generation)).await?.read(offset)
+}
 #[tauri::command]
 pub async fn live_write(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String,generation:String,data:String)->Result<usize,String>{manager(window,&state,move|m|m.write(&id,&generation,data.as_bytes())).await}
 #[tauri::command]
@@ -342,7 +364,7 @@ impl LiveState {
     /// not opened yet (no session was ever used in this run) or the workspace is closing.
     pub fn peek_activity(&self)->Option<Vec<agent_app_sessions::Activity>>{
         if self.closing.load(Ordering::Acquire){return None;}
-        let mut guard=self.manager.try_lock().ok()?;
-        guard.as_mut()?.activity(&usage_roots()).ok()
+        let list={let mut guard=self.manager.try_lock().ok()?;guard.as_mut()?.probes(&usage_roots()).ok()?};
+        with_tails(|t|agent_app_sessions::activities(&list,t)).ok()
     }
 }

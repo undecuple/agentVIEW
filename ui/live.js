@@ -295,7 +295,8 @@
   $('live-remote-confirm').onclick=()=>{const s=current();if(s)mutate('live_set_remote',{id:s.id,enabled:true},'Remote Control will be on the next time this session starts.');};
   $('live-remote-disable').onclick=()=>{const s=current();if(s)mutate('live_set_remote',{id:s.id,enabled:false},'Remote Control is off for the next start.');};
   new ResizeObserver(()=>{const s=current();if(s)fit(terminal(s),s);}).observe($('live-terminal'));
-  setInterval(()=>{if(!document.hidden&&inspected&&!$('live').hidden&&!busy)refresh();},1500);
+  // The roster (and so every background tab's state) refreshes every 5 s; only the visible terminal polls faster (below).
+  setInterval(()=>{if(!document.hidden&&inspected&&!$('live').hidden&&!busy)refresh();},5000);
   setInterval(()=>{if(!document.hidden&&inspected&&!busy)checkFollow();},5000);
   // Adaptive terminal poll: 120 ms while output flows, backing off to 1 s when idle; paused while the window is hidden.
   async function pollTerminal(){

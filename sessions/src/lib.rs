@@ -24,7 +24,9 @@ mod remembered;
 pub use remembered::{file_sha256, quick_check, tool_identity, RememberedTool, RestoredTarget, ToolStatus, MAX_HASH_BYTES};
 pub mod activity;
 pub mod follow;
-pub use activity::Activity;
+pub mod transcript_tail;
+pub use activity::{activities, Activity, Probe};
+pub use transcript_tail::{TailCache, TailSummary, Turn};
 pub use usage::{UsageDay, UsageRoots, UsageSession, UsageSnapshot, UsageTotals};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -107,6 +109,26 @@ pub struct ReadResult {
     pub truncated: bool,
     pub running: bool,
     pub status: String,
+}
+
+/// A validated handle on one launch's terminal output. Reading it locks only that session's buffer, never the manager.
+pub struct TerminalReader { generation: String, ring: Option<Arc<Mutex<Ring>>>, running: bool, status: String }
+impl TerminalReader {
+    pub fn read(self, offset: u64) -> Result<ReadResult> {
+        let TerminalReader { generation, ring, running, status } = self;
+        let Some(ring) = ring else {
+            return Ok(ReadResult { generation, data: Vec::new(), start_offset: 0, next_offset: 0, truncated: offset > 0, running: false, status });
+        };
+        let ring = ring.lock().map_err(|_| "Terminal output is unavailable")?;
+        let end = ring.start + ring.bytes.len() as u64;
+        if offset > end { return Err("Terminal offset is ahead of this launch; refresh".into()); }
+        let start = offset.max(ring.start);
+        if start == end && offset >= ring.start {
+            return Ok(ReadResult { generation, next_offset: end, data: Vec::new(), start_offset: start, truncated: false, running, status });
+        }
+        let data: Vec<u8> = ring.bytes.iter().skip((start - ring.start) as usize).take(READ_BYTES).copied().collect();
+        Ok(ReadResult { generation, next_offset: start + data.len() as u64, data, start_offset: start, truncated: offset < ring.start, running, status })
+    }
 }
 
 #[derive(Default)]
@@ -600,24 +622,23 @@ impl SessionManager {
     }
 
     pub fn read(&mut self, id: &str, generation: &str, offset: u64) -> Result<ReadResult> {
+        self.reader(id, generation)?.read(offset)
+    }
+    /// Under the manager lock: validate the launch and hand out this session's terminal buffer. While the process of this
+    /// exact launch is alive the check is one in-memory comparison and one non-reaping exit check: no roster refresh and
+    /// no SQL. Anything else (ended, stopped, another launch) takes the full path with refresh and the saved record.
+    pub fn reader(&mut self, id: &str, generation: &str) -> Result<TerminalReader> {
+        if let Some(run) = self.running.get(id) {
+            if run.generation == generation && run.child.as_ref().is_some_and(|c| sys::exited(c.id()).ok() == Some(false)) {
+                return Ok(TerminalReader { generation: run.generation.clone(), ring: Some(Arc::clone(&run.ring)), running: true, status: "running".into() });
+            }
+        }
         self.refresh()?;
         let info = self.generation(id, generation)?;
-        let Some(run) = self.running.get(id) else {
-            return Ok(ReadResult { generation: info.generation, data: Vec::new(), start_offset: 0,
-                next_offset: 0, truncated: offset > 0, running: false, status: info.status });
-        };
-        let ring = run.ring.lock().map_err(|_| "Terminal output is unavailable")?;
-        let end = ring.start + ring.bytes.len() as u64;
-        if offset > end { return Err("Terminal offset is ahead of this launch; refresh".into()); }
-        let start = offset.max(ring.start);
-        if start == end && offset >= ring.start {
-            return Ok(ReadResult { generation: run.generation.clone(), next_offset: end, data: Vec::new(), start_offset: start,
-                truncated: false, running: run.child.is_some(), status: info.status });
-        }
-        let data: Vec<u8> = ring.bytes.iter().skip((start-ring.start) as usize).take(READ_BYTES).copied().collect();
-        Ok(ReadResult { generation: run.generation.clone(), next_offset: start + data.len() as u64,
-            data, start_offset: start, truncated: offset < ring.start,
-            running: run.child.is_some(), status: info.status })
+        Ok(match self.running.get(id) {
+            Some(run) => TerminalReader { generation: run.generation.clone(), ring: Some(Arc::clone(&run.ring)), running: run.child.is_some(), status: info.status },
+            None => TerminalReader { generation: info.generation, ring: None, running: false, status: info.status },
+        })
     }
     pub fn write(&mut self, id: &str, generation: &str, bytes: &[u8]) -> Result<usize> {
         self.refresh()?;
@@ -680,3 +701,5 @@ mod tests;
 mod codex_tests;
 #[cfg(test)]
 mod usage_tests;
+#[cfg(test)]
+mod latency_tests;

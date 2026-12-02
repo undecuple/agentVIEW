@@ -27,7 +27,7 @@ mod tests {
     use super::*;
     use agent_app_sessions::Provider;
     fn act(project: &str, running: bool, idle: Option<u64>) -> Activity {
-        Activity { id: format!("{project}{idle:?}"), display_name: "x".into(), label: String::new(), project: project.into(), provider: Provider::Claude, status: "running".into(),
+        Activity { id: format!("{project}{idle:?}"), display_name: "x".into(), label: String::new(), project: project.into(), project_dir: String::new(), native_id: None, provider: Provider::Claude, status: "running".into(),
             running, output_total: 0, input_total: 0, idle_ms: idle, action: None, action_at: None, exit_info: None, exit_at: None }
     }
     #[test] fn counts_each_project_once_and_activity_by_recent_output() {
