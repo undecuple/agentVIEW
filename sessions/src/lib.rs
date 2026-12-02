@@ -35,6 +35,9 @@ const CODEX_RECIPE: &str = "codex-native-resume-v1";
 const MAX_SESSIONS: i64 = 64;
 /// Most sessions that may run at once. Each is a real process with its own terminal and a 256 KiB output buffer.
 const MAX_ACTIVE: usize = 30;
+/// `exit_info` of a session the app itself stopped because it was closing (window close, Quit, signal). A session the
+/// person stopped (Stop process, Stop all) has no `exit_info`, so the next start can tell the two apart.
+pub const CLOSED_WITH_APP: &str = "closed with the app";
 const RING_BYTES: usize = 256 * 1024;
 const READ_BYTES: usize = 64 * 1024;
 const WRITE_BYTES: usize = 16 * 1024;
@@ -212,6 +215,8 @@ pub struct SessionManager {
     cancel: Arc<AtomicBool>,
     running: HashMap<String, Running>,
     max_active: usize,
+    /// Set once `shutdown()` has committed; a later call in the same run only records what it stops itself.
+    shut_down: bool,
     // Keep the lease through cleanup. It serializes app-managed writers using
     // this metadata directory, not external provider clients or copied stores.
     _lease: Option<File>,
@@ -343,7 +348,7 @@ impl SessionManager {
         sql(tx.execute("UPDATE sessions SET status='interrupted' WHERE status IN ('running','launching')", []))?;
         sql(tx.execute("UPDATE sessions SET status='bootstrap_unknown' WHERE status='bootstrapping'", []))?;
         sql(tx.commit())?;
-        Ok(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, _lease: Some(lease) })
+        Ok(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, shut_down: false, _lease: Some(lease) })
     }
 
     /// A second, read-mostly view of an EXISTING session store for usage reading only. It takes no instance lease,
@@ -357,7 +362,7 @@ impl SessionManager {
         let connection = sql(Connection::open_with_flags(&db_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW))?;
         sql(connection.busy_timeout(Duration::from_secs(2)))?;
-        Ok(UsageView(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, _lease: None }))
+        Ok(UsageView(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, shut_down: false, _lease: None }))
     }
 
     /// The window owner can cancel an in-progress bootstrap without acquiring
@@ -667,7 +672,7 @@ impl SessionManager {
     pub fn stop(&mut self, id: &str, generation: &str) -> Result<SessionInfo> {
         self.generation(id, generation)?;
         if let Some(run) = self.running.get_mut(id) { run.stop(); }
-        sql(self.connection.execute("UPDATE sessions SET status='stopped' WHERE id=?1", [id]))?;
+        sql(self.connection.execute("UPDATE sessions SET status='stopped',exit_info=NULL,exit_at=NULL WHERE id=?1", [id]))?;
         self.get(id)
     }
     /// Stops every process this app started and returns how many were running. Marks them stopped (not exited).
@@ -685,14 +690,28 @@ impl SessionManager {
         Ok(ids.len())
     }
     pub fn shutdown(&mut self) -> Result<()> {
+        // A process that ended by itself is recorded as exited first; only the ones still running are marked CLOSED_WITH_APP.
+        let _ = self.refresh();
+        let live: Vec<String> = self.running.iter().filter(|(_, r)| r.child.is_some()).map(|(id, _)| id.clone()).collect();
+        // Every owned process is stopped before any database write, so a failed write never leaves one running.
         for run in self.running.values_mut() { run.stop(); }
-        let mut result = Ok(());
-        for id in self.running.keys() {
-            if let Err(error) = sql(self.connection.execute("UPDATE sessions SET status='stopped' WHERE id=?1", [id])) {
-                result = Err(error);
-            }
+        let tx = sql(self.connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        // Only this close counts: a marker from an earlier close is cleared, and an interrupted session (crash, reboot) that
+        // was not resumed in this run becomes a plain stopped one. Both stay in the Resume panel, but a resume at the next
+        // start takes only what was running now. An interrupted row without a saved session ID stays interrupted so its
+        // identity can still be reviewed; it cannot be resumed. A second shutdown of the same run (a deferred close that
+        // closes the window again) skips this step, so it never clears the marks the first one wrote.
+        if !self.shut_down {
+            sql(tx.execute("UPDATE sessions SET exit_info=NULL,exit_at=NULL WHERE exit_info=?1", params![CLOSED_WITH_APP]))?;
+            sql(tx.execute("UPDATE sessions SET status='stopped' WHERE status='interrupted' AND provider_session_id IS NOT NULL", []))?;
         }
-        result
+        // Only the sessions this call stopped are written; one that ended by itself or was stopped by hand keeps its record.
+        for id in &live {
+            sql(tx.execute("UPDATE sessions SET status='stopped',exit_info=?2,exit_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?1", params![id, CLOSED_WITH_APP]))?;
+        }
+        sql(tx.commit())?;
+        self.shut_down = true;
+        Ok(())
     }
 }
 impl Drop for SessionManager {

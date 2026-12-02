@@ -95,8 +95,8 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Git | `git_repos`, `git_status` | gitview.rs | A | read-only status of repositories containing an allow-listed path; fixed `git` argument lists |
 | Bundles | `bundle_export` | bundle.rs | S | writes a bundle file in the private exports folder |
 | | `bundle_list` | bundle.rs | A | lists bundle files there |
-| | `bundle_preview` | bundle.rs | A | validates and summarises one bundle |
-| | `bundle_import` | bundle.rs | A, S | adds pages; replaces preferences only if asked |
+| | `bundle_preview` | bundle.rs | A, S | validates and summarises one bundle; says when its resume_on_start differs from the current one (kept) |
+| | `bundle_import` | bundle.rs | A, S | adds pages; replaces preferences only if asked, keeping the current resume_on_start |
 | Settings | `app_settings_snapshot` | settings.rs | S | preferences and recovery state |
 | | `app_settings_save` | settings.rs | S | validated save with revision check |
 | | `app_settings_reset` | settings.rs | S | restore defaults |

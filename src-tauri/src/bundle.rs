@@ -25,7 +25,7 @@ struct Bundle { format: u32, app: String, payload_sha256: String, payload: Paylo
 #[derive(Serialize)]
 pub struct BundleFile { name: String, size: u64 }
 #[derive(Serialize)]
-pub struct BundleSummary { name: String, app_version: String, pages: usize, shelves: usize, settings_included: bool, theme: String }
+pub struct BundleSummary { name: String, app_version: String, pages: usize, shelves: usize, settings_included: bool, theme: String, resume_on_start_kept: Option<bool> }
 #[derive(Serialize)]
 pub struct ImportResult { pages_added: usize, pages_renamed: usize, settings_applied: bool }
 
@@ -42,9 +42,9 @@ fn valid_name(n: &str) -> bool {
     n.starts_with("agentview-bundle-") && n.ends_with(".json") && n.len() <= 80 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_') && !n.contains("..")
 }
 fn digest(p: &Payload) -> Result<String, String> {
-    let bytes = serde_json::to_vec(p).map_err(|_| "Cannot encode the bundle")?;
-    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(&serde_json::to_vec(p).map_err(|_| "Cannot encode the bundle")?))
 }
+fn hex(bytes: &[u8]) -> String { Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect() }
 fn read(name: &str) -> Result<Bundle, String> {
     if !valid_name(name) { return Err("Not a bundle file name".into()); }
     let path = dir()?.join(name);
@@ -52,12 +52,43 @@ fn read(name: &str) -> Result<Bundle, String> {
     if !m.is_file() || m.nlink() != 1 || m.len() > MAX_BUNDLE { return Err("That bundle cannot be read (not a plain file, linked, or over 24 MB)".into()); }
     let mut text = String::new();
     std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path).and_then(|f| f.take(MAX_BUNDLE).read_to_string(&mut text)).map_err(|_| "Cannot read that bundle")?;
-    let b: Bundle = serde_json::from_str(&text).map_err(|_| "That file is not a valid agentVIEW bundle")?;
-    if b.format != FORMAT { return Err("This bundle was made by a different format version".into()); }
-    if digest(&b.payload)? != b.payload_sha256 { return Err("The bundle's integrity check failed; it was changed or damaged".into()); }
-    if b.payload.pages.len() > MAX_PAGES || b.payload.pages.iter().any(|p| p.body.len() > MAX_BODY) { return Err("The bundle exceeds the notes limits".into()); }
-    b.payload.settings.validate().map_err(|e| format!("The bundle's preferences are invalid: {e}"))?;
-    Ok(b)
+    parse(&text)
+}
+/// The digest is checked over the payload as written in the file, before it is read into the current preferences.
+/// Reading first would fill in fields added since the bundle was made (with their defaults) and change the bytes, so a
+/// valid bundle from an earlier version would fail the check.
+fn parse(text: &str) -> Result<Bundle, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Raw<'a> { format: u32, app: String, payload_sha256: String, #[serde(borrow)] payload: &'a serde_json::value::RawValue }
+    let raw: Raw = serde_json::from_str(text).map_err(|_| "That file is not a valid agentVIEW bundle")?;
+    if raw.format != FORMAT { return Err("This bundle was made by a different format version".into()); }
+    if hex(&compact(raw.payload.get())) != raw.payload_sha256 { return Err("The bundle's integrity check failed; it was changed or damaged".into()); }
+    let payload: Payload = serde_json::from_str(raw.payload.get()).map_err(|_| "That file is not a valid agentVIEW bundle")?;
+    if payload.pages.len() > MAX_PAGES || payload.pages.iter().any(|p| p.body.len() > MAX_BODY) { return Err("The bundle exceeds the notes limits".into()); }
+    payload.settings.validate().map_err(|e| format!("The bundle's preferences are invalid: {e}"))?;
+    Ok(Bundle { format: raw.format, app: raw.app, payload_sha256: raw.payload_sha256, payload })
+}
+/// The export hashes the compact encoding and writes the file indented. Dropping the whitespace between tokens of the
+/// (already valid) JSON text gives back exactly the bytes that were hashed; whitespace inside strings is kept.
+fn compact(json: &str) -> Vec<u8> {
+    let (mut out, mut in_string, mut escaped) = (Vec::with_capacity(json.len()), false, false);
+    for &b in json.as_bytes() {
+        if in_string {
+            if escaped { escaped = false; } else if b == b'\\' { escaped = true; } else if b == b'"' { in_string = false; }
+        } else if matches!(b, b' ' | b'\n' | b'\r' | b'\t') { continue; } else if b == b'"' { in_string = true; }
+        out.push(b);
+    }
+    out
+}
+/// The preferences an import applies: the bundle's, except that "Resume sessions when the app starts" stays as it is
+/// now. That setting starts CLI processes on the next launch, so only the person can turn it on, never a file.
+fn imported_settings(bundle: &AppSettings, current: &AppSettings) -> AppSettings {
+    AppSettings { resume_on_start: current.resume_on_start, ..bundle.clone() }
+}
+/// The current value when the bundle carries a different one (the preview says it is kept), otherwise None.
+fn resume_kept(bundle: &AppSettings, current: &AppSettings) -> Option<bool> {
+    (bundle.resume_on_start != current.resume_on_start).then_some(current.resume_on_start)
 }
 
 #[tauri::command]
@@ -93,15 +124,18 @@ pub fn bundle_list(window: tauri::WebviewWindow) -> Result<Vec<BundleFile>, Stri
 }
 
 #[tauri::command]
-pub fn bundle_preview(window: tauri::WebviewWindow, name: String) -> Result<BundleSummary, String> {
+pub fn bundle_preview(window: tauri::WebviewWindow, state: tauri::State<super::WorkspaceState>, name: String) -> Result<BundleSummary, String> {
     super::authorized(&window)?;
     let b = read(&name)?;
+    let current = super::with_store(&window, &state, |s| Ok(s.settings_snapshot()?.settings))?;
+    let resume_on_start_kept = resume_kept(&b.payload.settings, &current);
     let shelves = b.payload.pages.iter().map(|p| p.shelf.to_lowercase()).collect::<std::collections::BTreeSet<_>>().len();
-    Ok(BundleSummary { name, app_version: b.app, pages: b.payload.pages.len(), shelves, settings_included: true, theme: b.payload.settings.theme })
+    Ok(BundleSummary { name, app_version: b.app, pages: b.payload.pages.len(), shelves, settings_included: true, theme: b.payload.settings.theme, resume_on_start_kept })
 }
 
 /// Pages are always added as new pages (a title clash gets " (imported)"); nothing existing is overwritten or deleted.
-/// Preferences replace the current ones only when asked, through the normal validated save.
+/// Preferences replace the current ones only when asked, through the normal validated save, and keep the current
+/// "Resume sessions when the app starts" whatever the bundle says.
 #[tauri::command]
 pub fn bundle_import(window: tauri::WebviewWindow, state: tauri::State<super::WorkspaceState>, name: String, include_settings: bool) -> Result<ImportResult, String> {
     super::authorized(&window)?;
@@ -118,10 +152,67 @@ pub fn bundle_import(window: tauri::WebviewWindow, state: tauri::State<super::Wo
         }
         let mut applied = false;
         if include_settings {
-            let rev = s.settings_snapshot()?.revision;
-            s.settings_save(rev, b.payload.settings.clone())?;
+            let now = s.settings_snapshot()?;
+            s.settings_save(now.revision, imported_settings(&b.payload.settings, &now.settings))?;
             applied = true;
         }
         Ok(ImportResult { pages_added: added, pages_renamed: renamed, settings_applied: applied })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn import_keeps_the_current_resume_on_start() {
+        let current = AppSettings { resume_on_start: false, ..AppSettings::default() };
+        let bundle = AppSettings { resume_on_start: true, theme: "light".into(), ..AppSettings::default() };
+        let applied = imported_settings(&bundle, &current);
+        assert!(!applied.resume_on_start, "a bundle with the setting on never turns it on");
+        assert_eq!(applied.theme, "light", "the other preferences come from the bundle");
+        assert_eq!(resume_kept(&bundle, &current), Some(false), "the preview says it is kept as off");
+        let on = AppSettings { resume_on_start: true, ..AppSettings::default() };
+        assert!(imported_settings(&current, &on).resume_on_start, "nor does a bundle with it off turn it off");
+        assert_eq!(resume_kept(&bundle, &on), None, "same value: nothing to say");
+    }
+
+    /// A bundle written by the version before `resume_on_start` existed: the same export code, with the settings record
+    /// of that version (the current one without the new field), hashed and indented as the export does.
+    fn bundle_without_resume_on_start(theme: &str) -> String {
+        let payload = Payload { settings: AppSettings { theme: theme.into(), ..AppSettings::default() }, pages: vec![Page { shelf: "Inbox".into(), title: "Old page".into(), body: "line one\n  indented \"quoted\" line".into() }] };
+        let compact = serde_json::to_string(&payload).unwrap();
+        let field = ",\"resume_on_start\":false";
+        assert_eq!(compact.matches(field).count(), 1);
+        let old = compact.replacen(field, "", 1);
+        let bundle = Bundle { format: FORMAT, app: "0.1.0".into(), payload_sha256: hex(old.as_bytes()), payload };
+        let pretty = serde_json::to_string_pretty(&bundle).unwrap();
+        let line = pretty.lines().find(|l| l.trim() == "\"resume_on_start\": false,").unwrap().to_string() + "\n";
+        let text = pretty.replacen(&line, "", 1);
+        assert!(!text.contains("resume_on_start"));
+        text
+    }
+
+    #[test]
+    fn a_bundle_made_before_resume_on_start_existed_passes_the_check() {
+        let text = bundle_without_resume_on_start("light");
+        let b = parse(&text).expect("a valid older bundle is accepted");
+        assert_eq!(b.payload.settings.theme, "light");
+        assert!(!b.payload.settings.resume_on_start, "the missing field reads as off");
+        assert_eq!(b.payload.pages[0].body, "line one\n  indented \"quoted\" line", "whitespace inside strings is kept");
+        assert_ne!(digest(&b.payload).unwrap(), b.payload_sha256, "hashing the payload after reading it would have refused this bundle");
+    }
+
+    #[test]
+    fn the_check_still_refuses_a_changed_bundle_and_accepts_a_current_one() {
+        let changed = bundle_without_resume_on_start("light").replacen("\"light\"", "\"dark\"", 1);
+        assert!(parse(&changed).err().unwrap().contains("integrity check failed"));
+        let inside = bundle_without_resume_on_start("light").replacen("line one\\n  indented", "line one\\n indented", 1);
+        assert!(parse(&inside).err().unwrap().contains("integrity check failed"), "whitespace inside a string counts");
+        let payload = Payload { settings: AppSettings { resume_on_start: true, ..AppSettings::default() }, pages: vec![] };
+        let current = Bundle { format: FORMAT, app: "0.1.0".into(), payload_sha256: digest(&payload).unwrap(), payload };
+        let b = parse(&serde_json::to_string_pretty(&current).unwrap()).expect("a current export is accepted");
+        assert!(b.payload.settings.resume_on_start);
+        let other = serde_json::to_string_pretty(&Bundle { format: 2, ..current }).unwrap();
+        assert!(parse(&other).err().unwrap().contains("different format version"));
+    }
 }

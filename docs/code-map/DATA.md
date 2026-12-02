@@ -41,7 +41,7 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 
 - `manager.lock` takes an exclusive file lock for the life of the manager so only one app instance owns the store.
 - A second connection (`UsageView`, used by `usage_snapshot` and `usage_refresh`) has no lock and runs no migration, and it has its own mutex so a slow usage refresh never blocks terminal reads. It only writes `usage_readings`.
-- Migrations are tracked by `user_version` (now 3); later columns (`remote_control`, `exit_info`, `exit_at`) are added by checking `pragma_table_info`. Open refuses a newer schema. On open, `running` and `launching` become `interrupted` and `bootstrapping` becomes `bootstrap_unknown`; nothing is relaunched and no input is replayed.
+- Migrations are tracked by `user_version` (now 3); later columns (`remote_control`, `exit_info`, `exit_at`) are added by checking `pragma_table_info`. Open refuses a newer schema. On open, `running` and `launching` become `interrupted` and `bootstrapping` becomes `bootstrap_unknown`; nothing is relaunched and no input is replayed. A session the app stops while closing gets `exit_info` "closed with the app"; Stop process and Stop all clear `exit_info`, so the optional resume at startup can tell the two apart. In the same transaction, each close first clears the marks of earlier closes and turns `interrupted` rows that have a saved session ID (not resumed in that run) into `stopped`, so only the last close counts. Close writes only the sessions it stopped: one that ended by itself keeps `exited` and its exit, and a second close request in the same run (the deferred close closing the window again) passes through without a second shutdown.
 
 | Table | Purpose |
 |---|---|
@@ -53,7 +53,7 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 
 Only under `exports/`, with mode 0600 and create-new:
 
-- `agentview-bundle-<seconds>-<pid>.json`: preferences and notes, with a SHA-256 integrity value (up to 24 MiB). Note text is exported as stored, without redaction, so do not keep secrets in notes or quick prompts.
+- `agentview-bundle-<seconds>-<pid>.json`: preferences and notes, with a SHA-256 integrity value (up to 24 MiB). The value covers the payload as written in the file (compact encoding, whitespace between tokens ignored), checked before the payload is read, so a bundle made before a preference existed still passes and the missing preference takes its default. Note text is exported as stored, without redaction, so do not keep secrets in notes or quick prompts.
 - `agentview-diagnostics-<nanos>-<pid>.json`: a small projected report (up to 16 KiB).
 
 The only browser-side storage is the sidebar-collapse flag in `localStorage`.

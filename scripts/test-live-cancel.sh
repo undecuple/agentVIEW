@@ -30,8 +30,9 @@ for path in [run/'alpha/.fixture-pid',run/'beta/.helper-started']:
     except ProcessLookupError:pass
     else:raise AssertionError('Owned fixture process survived native close')
 with sqlite3.connect(run/'data/sessions/sessions.sqlite3') as connection:
-    records=connection.execute('SELECT provider,status,provider_session_id FROM sessions ORDER BY provider').fetchall()
-assert records[0][0:2]==('claude','stopped'),records
-assert records[1]==('codex','bootstrap_unknown',None),records
-print('Native close cancels stalled bootstrap, stops other provider, and preserves uncertain identity: PASS')
+    records=connection.execute('SELECT provider,status,provider_session_id,exit_info FROM sessions ORDER BY provider').fetchall()
+# The deferred close stops the sessions, then closes the window again; that second request must keep the close mark.
+assert records[0][0:2]==('claude','stopped') and records[0][3]=='closed with the app',records
+assert records[1]==('codex','bootstrap_unknown',None,None),records
+print('Native close cancels stalled bootstrap, stops other provider with the close mark, and preserves uncertain identity: PASS')
 PY

@@ -12,7 +12,7 @@ fn response(mime: &str, body: &str) -> Response<Vec<u8>> {
 pub fn intercept(req: &Request<Vec<u8>>) -> Option<Response<Vec<u8>>> {
     match req.uri().path() {
         "/__workspace-test.js" => {
-            let phase = match std::env::var("AGENT_APP_TEST_PHASE").as_deref(){Ok("restart")=>"restart",Ok("corrupt")=>"corrupt",Ok("future")=>"future",_=>"first"};
+            let phase = match std::env::var("AGENT_APP_TEST_PHASE").as_deref(){Ok("restart")=>"restart",Ok("autoresume")=>"autoresume",Ok("corrupt")=>"corrupt",Ok("future")=>"future",_=>"first"};
             let narrow = std::env::var("AGENT_APP_TEST_WIDTH").ok().and_then(|s| s.parse::<u32>().ok()).is_some_and(|w| (480..=800).contains(&w));
             let script = format!("const TEST_PHASE='{phase}'; const TEST_NARROW={narrow};\n{}",include_str!("../../tests/workspace-e2e.js"));
             let script = if std::env::var_os("AGENT_APP_TEST_LIVE").is_some() {

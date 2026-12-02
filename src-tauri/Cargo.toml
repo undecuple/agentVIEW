@@ -8,7 +8,7 @@ description = "Read-only viewer for shared docs, gate status and diffs"
 [dependencies]
 agent-app-sessions = { path = "../sessions" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 libc = "0.2"
 agent-app-core = { path = "../core" }

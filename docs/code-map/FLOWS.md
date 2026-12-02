@@ -131,7 +131,7 @@ sequenceDiagram
   UI->>N: bundle_list / bundle_preview(name)
   N->>X: read by listed name only (no symlinks, size cap, integrity check)
   UI->>N: bundle_import(name, include_settings)
-  N->>S: add pages as new (clash gets " (imported)"); replace preferences only if asked
+  N->>S: add pages as new (clash gets " (imported)"); replace preferences only if asked, keeping the current resume_on_start
 ```
 
 ## 6. Agent signals to the "Needs you" list, desktop and webhooks

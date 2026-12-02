@@ -16,6 +16,7 @@
       $('show-live').click();input('live-filter','codex');$('live-filter').dispatchEvent(new Event('change'));
       $('show-settings').click();
       input('pref-theme','light');input('pref-ui-scale',110);input('pref-density','compact');input('pref-default-page','usage');input('pref-provider','codex');input('pref-remember',true);
+      assert(!$('pref-resume-start').checked&&(await snapshot()).settings.resume_on_start===false,'resume at startup is off by default');input('pref-resume-start',true);
       input('pref-font-size',16);input('pref-scrollback',1000);input('pref-cursor-blink',false);input('pref-usage-provider','codex');input('pref-usage-period','today');input('pref-refresh',60);
       const row=$('settings-prompts').querySelector('[data-preset=inbox]');row.querySelector('input').value='Inbox fixture';row.querySelector('input').dispatchEvent(new Event('input',{bubbles:true}));
       row.querySelector('textarea').value='DIAGNOSTIC_SECRET_MARKER Review the shared inbox.';row.querySelector('textarea').dispatchEvent(new Event('input',{bubbles:true}));
@@ -27,6 +28,7 @@
       await until(()=>document.body.dataset.appliedScale==='110','native scale applied');
       assert(!$('preferences-notice').textContent,'retry clears the scale error only after successful apply');
       const saved=await snapshot();assert(saved.settings.theme==='light'&&saved.settings.preferred_provider==='codex','appearance/provider preferences persisted');
+      assert(saved.settings.resume_on_start===true,'resume at startup saved');
       assert(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()==='#fdfbfa','agentVIEW light palette applied');
       assert(saved.settings.quick_prompts[1].id==='inbox'&&saved.settings.quick_prompts[1].label==='Inbox fixture','preset edit and reorder persisted');
       assert((await invoke('live_snapshot')).length===0,'settings and About do not launch/register a CLI');
@@ -56,6 +58,7 @@
       $('show-live').click();assert($('live-provider').value==='codex'&&$('live-filter').value==='codex','preferred provider and session filter restored');
       assert([...document.querySelectorAll('#quick-buttons button')][1].textContent==='Inbox fixture','custom quick buttons restored after restart');
       assert((await invoke('live_snapshot')).length===0,'opening saved Sessions page does not launch a CLI');
+      $('show-settings').click();assert($('pref-resume-start').checked&&(await snapshot()).settings.resume_on_start===true,'resume at startup persisted across restart');$('show-live').click();
       // Advance only the optional usage timer; real IPC/storage still run.
       const nativeTimeout=window.setTimeout,nativeFocus=document.hasFocus,nativeInvoke=AppIPC.invoke;
       const callbacks=[];let refreshes=0;document.hasFocus=()=>true;

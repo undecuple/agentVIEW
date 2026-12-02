@@ -62,6 +62,17 @@
     document.querySelector('.notes-item').click();await sleep(300);
     $('note-delete').click();assert(!$('note-delete-confirm').hidden,'delete needs a second click');
     $('note-delete-confirm').click();await until(()=>$('notes-editor').hidden,'page deleted');
+    // A bundle never turns on resume at startup: the preview says the current value is kept, and the import keeps it
+    const invoke=(c,a)=>window.__TAURI_INTERNALS__.invoke(c,a);
+    await AppPrefs.patch({resume_on_start:true});await sleep(1100);
+    $('show-settings').click();await sleep(200);
+    $('bundle-export').click();await until(()=>$('bundle-summary').textContent.includes('Bundle saved'),'bundle with resume at startup on exported');
+    await AppPrefs.patch({resume_on_start:false});
+    $('bundle-preview').click();await until(()=>$('bundle-summary').textContent.startsWith('Valid bundle'),'second bundle checked');
+    assert($('bundle-summary').textContent.includes('Resume on start: kept as off'),'preview says resume at startup is kept as off');
+    const imported=await invoke('bundle_import',{name:$('bundle-pick').value,includeSettings:true});
+    const after=await invoke('app_settings_snapshot');
+    assert(imported.settings_applied&&after.settings.resume_on_start===false,'import with preferences keeps resume at startup off');
     report('result','pass');
   }catch(e){report('result','fail:'+e.message);}
 })();
