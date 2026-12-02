@@ -74,10 +74,10 @@ impl Probe {
         (ring.bytes.iter().skip(skip).copied().collect(), mark)
     }
     /// The provider log summary, read from the byte offset where the last look stopped.
-    pub fn transcript(&self, cache: &mut TailCache) -> Option<TailSummary> {
+    pub fn transcript(&self, cache: &TailCache) -> Option<TailSummary> {
         cache.read(&self.info.id, self.transcript.as_ref()?)
     }
-    pub fn activity(&self, cache: &mut TailCache) -> Activity {
+    pub fn activity(&self, cache: &TailCache) -> Activity {
         let (output_total, idle_ms) = self.output();
         let s = &self.info;
         let (action, action_at) = if s.provider == Provider::Claude && self.running {
@@ -93,7 +93,7 @@ impl Probe {
 }
 
 /// Activity for a whole roster, outside the manager lock. The cache drops sessions that are gone.
-pub fn activities(probes: &[Probe], cache: &mut TailCache) -> Vec<Activity> {
+pub fn activities(probes: &[Probe], cache: &TailCache) -> Vec<Activity> {
     cache.retain(&probes.iter().map(|p| p.info.id.as_str()).collect::<Vec<_>>());
     probes.iter().map(|p| p.activity(cache)).collect()
 }
@@ -118,7 +118,7 @@ impl SessionManager {
     /// Roster plus activity in one call (tests and callers that already hold the lock briefly). Prefer `probes`.
     pub fn activity(&mut self, roots: &UsageRoots) -> Result<Vec<Activity>> {
         let probes = self.probes(roots)?;
-        Ok(activities(&probes, &mut TailCache::default()))
+        Ok(activities(&probes, &TailCache::default()))
     }
     /// Every bound Codex rollout path, in one query (only when a Codex session runs). A missing table reads as none.
     fn codex_paths(&self) -> HashMap<String, String> {

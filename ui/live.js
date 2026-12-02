@@ -359,8 +359,13 @@
   async function pasteFromClipboard(){
     const s=current();if(!s||!active(s))return;const t=terminal(s);let text='';
     try{text=await navigator.clipboard.readText();}catch{termNote('The clipboard cannot be read here. Press Ctrl+V inside the terminal instead.');t.term.focus();return;}
-    if(text)t.term.paste(text);t.term.focus();
+    // The toolbar and Ctrl+Shift+V paste one line and never its line ending: xterm turns a line break into Enter, which would send it.
+    const one=clipLine(text);
+    if(one===null){termNote('Paste has several lines — paste in the terminal itself to send it');t.term.focus();return;}
+    if(one)t.term.paste(one);t.term.focus();
   }
+  // One trailing line break is dropped; text that still holds a line break or a control character (C0 except tab, DEL, C1, so no escape sequence either) gives null.
+  function clipLine(text){const one=text.replace(/(\r\n|\n|\r)$/,'');return /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/.test(one)?null:one;}
   $('term-copy-sel').onclick=copySelection;
   $('term-copy-last').onclick=()=>copyWith(term=>bufferText(term,100),'There is no output yet.','Copied the last 100 lines.');
   $('term-copy-all').onclick=()=>copyWith(term=>bufferText(term,0),'There is no output yet.','Copied all output kept in the terminal.');

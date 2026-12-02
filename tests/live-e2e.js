@@ -322,6 +322,20 @@
         await until(async()=>(await output(s)).includes('Review the shared inbox'),'quick prompt pasted to original coordinator');
         assert(!(await output(s)).includes('ACK Review the shared inbox'),'quick prompt does not add Enter');
         $('live-filter').value='';$('live-filter').dispatchEvent(new Event('change'));$('live-quick').open=false;
+        if(s.provider==='claude'){ // The Paste button (Ctrl+Shift+V shares its path) pastes one line and never its line ending.
+          const clip=async text=>{const had=Object.getOwnPropertyDescriptor(navigator,'clipboard');Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>text,writeText:async()=>{}}});
+            try{$('term-paste').click();await new Promise(r=>setTimeout(r,100));}finally{if(had)Object.defineProperty(navigator,'clipboard',had);else delete navigator.clipboard;}};
+          await invoke('live_write',{id:s.id,generation:s.generation,data:'\u0015'});
+          await clip('paste-one-line\n');
+          await until(async()=>(await output(s)).includes('paste-one-line'),'the Paste button pastes the clipboard line');
+          await new Promise(r=>setTimeout(r,800));
+          assert(!(await output(s)).includes('ACK paste-one-line'),'a trailing line break on the clipboard is not sent as Enter');
+          await invoke('live_write',{id:s.id,generation:s.generation,data:'\u0015'});
+          await clip('paste-first\npaste-second');
+          await until(()=>/several lines/.test($('term-note').textContent),'a clipboard with several lines shows a one-line notice');
+          await new Promise(r=>setTimeout(r,800));
+          const after=await output(s);assert(!after.includes('paste-first')&&!after.includes('paste-second'),'a clipboard with several lines pastes nothing');
+        }
         const input=$('live-terminal').querySelector('.terminal-instance:not([hidden]) textarea');
         input.dispatchEvent(new InputEvent('input',{data:'\u0015',inputType:'insertText',bubbles:true}));
 
