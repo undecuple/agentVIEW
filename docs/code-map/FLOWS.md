@@ -77,7 +77,7 @@ sequenceDiagram
   participant UI as overview.js
   participant L as live.rs
   participant SM as SessionManager
-  UI->>L: live_activity and usage_snapshot every 2 s while visible
+  UI->>L: live_activity (one request at a time, shared with Resume state) and usage_snapshot every 5 s while visible
   L->>SM: probes(roots), under the manager lock
   SM->>SM: one exit check, one roster query (plus one Codex log-path query); copy each session's buffer handle and log location
   SM-->>L: probes (the lock is released here)
@@ -87,7 +87,7 @@ sequenceDiagram
   UI->>UI: derive rates, attention queue, summary tiles
 ```
 
-`live_states` uses the same probes and cache and adds the terminal tail: a permission or question menu drawn by Claude Code or Codex that nothing was drawn after is `needs_you`; a finished turn with a quiet terminal is `idle`; no terminal output and no log growth for 20 minutes is `stuck`; hook lines count only when matched by `session_id` and nothing moved since. Anything unclear is `working`. `live_read` does not refresh the roster or query SQLite while the same launch runs. The Live page refreshes its roster every 5 s; only the visible terminal polls faster.
+`live_states` uses the same probes and cache and adds the terminal tail: a permission or question menu drawn by Claude Code or Codex that nothing was drawn after is `needs_you`. A menu stops counting when the screen is erased after it (a whole-line or display erase) or terminal input is written after it, until it is drawn again. A finished turn with a quiet terminal is `idle`; no terminal output and no log growth for 20 minutes is `stuck`; hook lines count only when matched by `session_id`, written since the current launch started, and nothing moved since. Anything unclear is `working`. Terminal text is returned only for `needs_you`: the question on screen (or the last line when a hook said so), redacted, at most 80 characters. The hook files are read before the transcript cache is locked, opened non-blocking without following symlinks, and used only when they are regular files owned by the user. `live_read` does not refresh the roster or query SQLite while the same launch runs. The Live page refreshes its roster every 5 s; only the visible terminal polls faster.
 
 The attention queue flags sessions that ended with a non-zero exit or a signal, were interrupted, have unknown bootstrap, or are running with no output for over 10 minutes. "Stop all running" asks for a second click and then calls `live_stop_all`.
 
@@ -150,7 +150,7 @@ sequenceDiagram
   UI->>M: attention_list, timeline_list, claude_limits_status (read only)
 ```
 
-Nothing here answers or approves a prompt. A Claude "waiting" line, a finished Codex turn and a plan-limit percentage are data that the agent tool reported. Plan-limit alerts go first in a tick and a window already over the threshold at app start is not alerted again. The wait alert uses the same states as `live_states` (roster copied under the session lock with `try_lock`, terminal and log tails read after it is released) and its text is only "agentVIEW: <session name> needs you (N min)" or "... looks stuck (N min)"; it goes to the desktop (if on) and to webhook destinations that chose "waiting". It is off until the person switches it on in Settings; a webhook or desktop channel alone does not switch it on.
+Nothing here answers or approves a prompt. A Claude "waiting" line, a finished Codex turn and a plan-limit percentage are data that the agent tool reported. Plan-limit alerts go first in a tick and a window already over the threshold at app start is not alerted again. The wait alert uses the same states as `live_states` (roster copied under the session lock with `try_lock`, terminal and log tails read after it is released, hook files read the same hardened way before the transcript cache is locked) and its text is only "agentVIEW: <session name> needs you (N min)" or "... looks stuck (N min)"; it goes to the desktop (if on) and to webhook destinations that chose "waiting". It is off until the person switches it on in Settings; a webhook or desktop channel alone does not switch it on.
 
 ## 7. Resume after a restart
 

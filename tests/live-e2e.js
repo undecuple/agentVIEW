@@ -274,7 +274,7 @@
       }
       assert((await snapshot()).filter(s=>s.status==='running').length===2,'two project sessions coexist');
       {const st=await invoke('live_states');const ok=['needs_you','working','idle','stuck','stopped','refused'];
-        assert(st.length===2&&st.every(x=>sessions.some(s=>s.id===x.id)&&ok.includes(x.state)&&Number.isInteger(x.since)&&typeof x.reason==='string'&&(x.last_line_redacted==null||[...x.last_line_redacted].length<=80)),'live_states reports every session with a known state');
+        assert(st.length===2&&st.every(x=>sessions.some(s=>s.id===x.id)&&ok.includes(x.state)&&Number.isInteger(x.since)&&typeof x.reason==='string'&&(x.state==='needs_you'?(x.last_line_redacted==null||[...x.last_line_redacted].length<=80):x.last_line_redacted==null)),'live_states reports every session with a known state and terminal text only for needs_you');
         assert(st.every(x=>x.state!=='needs_you'&&x.state!=='stopped'),'running fixtures that show no menu are never reported as needing you');}
       if(!TEST_LAYOUT){await tabChecks(sessions);await usageChecks();await terminalPreferenceChecks(sessions);}
       await select(sessions.find(s=>s.provider==='codex'));

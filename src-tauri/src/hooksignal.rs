@@ -40,11 +40,13 @@ pub fn parse_line(line: &str) -> Option<Signal> {
     Some(Signal { t, session, cwd, kind, message })
 }
 
-/// Reads complete new lines after `offset` and advances it. A file that shrank is read again from the start. Refuses symlinks.
+/// Reads complete new lines after `offset` and advances it. A file that shrank is read again from the start. Refuses
+/// symlinks, and anything that is not a regular file owned by this user; the open never blocks (a FIFO with no writer
+/// is opened non-blocking and then refused).
 pub fn read_new(path: &std::path::Path, offset: &mut u64) -> Vec<Signal> {
-    let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path) else { return vec![] };
+    let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path) else { return vec![] };
     let Ok(meta) = f.metadata() else { return vec![] };
-    if !meta.is_file() { return vec![]; }
+    if !meta.is_file() || meta.uid() != agent_app_core::sys::euid() { return vec![]; }
     if meta.len() < *offset { *offset = 0; }
     if meta.len() == *offset { return vec![]; }
     if f.seek(SeekFrom::Start(*offset)).is_err() { return vec![]; }
@@ -134,6 +136,16 @@ mod tests {
         let d = tempfile::tempdir().unwrap(); let real = d.path().join("r"); std::fs::write(&real, "{\"t\":1,\"s\":\"a\",\"k\":\"idle_prompt\"}\n").unwrap();
         let link = d.path().join("l"); std::os::unix::fs::symlink(&real, &link).unwrap();
         let mut off = 0; assert!(read_new(&link, &mut off).is_empty());
+    }
+    #[test] fn a_fifo_is_refused_without_blocking() {
+        let d = tempfile::tempdir().unwrap(); let p = d.path().join("f");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let q = p.clone();
+        std::thread::spawn(move || { let mut off = 0; let _ = tx.send(read_new(&q, &mut off).len()); });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(0), "the open must not wait for a writer");
+        assert_eq!(last_signal(&p), None);
     }
     #[test] fn codex_line_and_wording() {
         let l = parse_line(r#"{"t":1700000000,"s":"019a-uuid-1","c":"/p/proj","k":"turn_complete","m":""}"#).unwrap();

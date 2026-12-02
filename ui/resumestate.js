@@ -3,7 +3,7 @@
 // The handoff note is built here from facts the app can see (folder, state, git changes, notes file names); it contains no conversation text and no terminal output.
 (() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
-  let timer=null,acts=[],mem=[],ticks=0,open=null;
+  let timer=null,acts=[],mem=[],ticks=0,open=null,loading=false;
   const slug=p=>(p||'').replace(/[^A-Za-z0-9]/g,'-');
   const base=p=>(p||'').split('/').filter(Boolean).pop()||'';
   const dur=ms=>{const m=Math.round(ms/60000);return m<1?'under a minute':m<90?`${m} min`:m<2880?`${Math.round(m/60)} h`:`${Math.round(m/1440)} days`;};
@@ -52,11 +52,15 @@
     $('rs-text').value=L.join('\n');$('rs-note').textContent='Review it before you use it.';
   }
   function retarget(){const t=$('rs-text').value;if(!t)return;const to=$('rs-target').value==='Codex'?'AGENTS.md':'CLAUDE.md',other=to==='AGENTS.md'?'CLAUDE.md':'AGENTS.md';$('rs-text').value=t.replace(`- The project rules file: ${other}`,`- The project rules file: ${to}`);}
+  // Shares the Overview's activity request (one at a time, at most every 5 s, only while the page is shown).
   async function load(){
-    if(document.hidden||$('overview').hidden)return;
-    try{acts=await invoke('live_activity');}catch{return;}
-    if(ticks++%15===0)try{mem=await invoke('claude_memory_list');}catch{mem=[];}
-    render();
+    if(document.hidden||$('overview').hidden||loading)return;
+    loading=true;
+    try{
+      try{acts=await (window.ActivityFeed?ActivityFeed.read():invoke('live_activity'));}catch{return;}
+      if(ticks++%12===0)try{mem=await invoke('claude_memory_list');}catch{mem=[];}
+      render();
+    }finally{loading=false;}
   }
   $('rs-target').onchange=retarget;
   $('rs-close').onclick=()=>{$('rs-handoff').hidden=true;$('rs-text').value='';open=null;};
@@ -67,5 +71,5 @@
     const title=`Handoff ${a.display_name} ${new Date().toISOString().slice(0,10)}`.slice(0,80);
     try{await invoke('notes_save',{id:null,shelf:'Handoffs',title,body:$('rs-text').value,baseUpdated:null});$('rs-note').textContent='Saved to Notes (shelf "Handoffs").';}catch(e){$('rs-note').textContent=String(e);}
   };
-  window.addEventListener('agentview:navigate',e=>{clearInterval(timer);timer=null;if(e.detail==='overview'){ticks=0;load();timer=setInterval(load,4000);}});
+  window.addEventListener('agentview:navigate',e=>{clearInterval(timer);timer=null;if(e.detail==='overview'){ticks=0;load();timer=setInterval(load,window.ActivityFeed?ActivityFeed.TICK_MS:5000);}});
 })();

@@ -131,8 +131,13 @@ impl TerminalReader {
     }
 }
 
+/// Input made only of focus-in / focus-out reports (`ESC [ I`, `ESC [ O`).
+fn focus_reports(b: &[u8]) -> bool { b.len() % 3 == 0 && b.chunks(3).all(|c| c == b"\x1b[I" || c == b"\x1b[O") }
+
 #[derive(Default)]
-struct Ring { bytes: VecDeque<u8>, start: u64, last_output: Option<Instant> }
+struct Ring { bytes: VecDeque<u8>, start: u64, last_output: Option<Instant>,
+    /// Output position (bytes produced so far) when input was last written to this launch, if ever.
+    input_mark: Option<u64> }
 impl Ring {
     fn push(&mut self, bytes: &[u8]) {
         self.last_output = Some(Instant::now());
@@ -647,6 +652,9 @@ impl SessionManager {
         let run = self.running.get_mut(id).filter(|r| r.child.is_some()).ok_or("Session is not running")?;
         let written = run.master.write(bytes).map_err(|_| "Terminal input was not accepted; delivery may be partial, do not replay automatically".to_string())?;
         run.input_bytes += written as u64;
+        // Where the output after this input begins (state reading: a menu drawn before it may have been answered).
+        // Focus reports the terminal view sends on its own are not the person's input.
+        if written > 0 && !focus_reports(&bytes[..written]) { if let Ok(mut ring) = run.ring.lock() { ring.input_mark = Some(ring.start + ring.bytes.len() as u64); } }
         Ok(written)
     }
     pub fn resize(&mut self, id: &str, generation: &str, cols: u16, rows: u16) -> Result<()> {

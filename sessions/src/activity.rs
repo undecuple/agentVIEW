@@ -45,6 +45,8 @@ pub struct Probe {
     pub info: SessionInfo,
     pub running: bool,
     pub input_total: u64,
+    /// When this launch started (unix seconds), while it runs in this app run.
+    pub started_at: Option<i64>,
     ring: Option<Arc<Mutex<Ring>>>,
     transcript: Option<TranscriptRef>,
 }
@@ -60,6 +62,16 @@ impl Probe {
         let Ok(ring) = ring.lock() else { return Vec::new() };
         let skip = ring.bytes.len().saturating_sub(max);
         ring.bytes.iter().skip(skip).copied().collect()
+    }
+    /// Like [`Probe::pty_tail`], plus where in the returned bytes the output after the last terminal input begins
+    /// (0 when no input was written to this launch or it was written before the returned bytes).
+    pub fn pty_tail_marked(&self, max: usize) -> (Vec<u8>, usize) {
+        let Some(ring) = &self.ring else { return (Vec::new(), 0) };
+        let Ok(ring) = ring.lock() else { return (Vec::new(), 0) };
+        let skip = ring.bytes.len().saturating_sub(max);
+        let first = ring.start + skip as u64;
+        let mark = ring.input_mark.map_or(0, |m| m.saturating_sub(first) as usize).min(ring.bytes.len() - skip);
+        (ring.bytes.iter().skip(skip).copied().collect(), mark)
     }
     /// The provider log summary, read from the byte offset where the last look stopped.
     pub fn transcript(&self, cache: &mut TailCache) -> Option<TailSummary> {
@@ -98,7 +110,8 @@ impl SessionManager {
             let run = self.running.get(&s.id);
             let running = run.is_some_and(|r| r.child.is_some());
             let transcript = if running { transcript_ref(&s, roots, codex_paths.get(&s.id).map(String::as_str)) } else { None };
-            out.push(Probe { running, input_total: run.map_or(0, |r| r.input_bytes), ring: run.map(|r| Arc::clone(&r.ring)), transcript, info: s });
+            let started_at = run.filter(|r| r.child.is_some()).and_then(|r| r.started.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+            out.push(Probe { running, input_total: run.map_or(0, |r| r.input_bytes), started_at, ring: run.map(|r| Arc::clone(&r.ring)), transcript, info: s });
         }
         Ok(out)
     }

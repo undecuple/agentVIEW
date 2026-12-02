@@ -4,7 +4,8 @@
 //! the Notification hook lines matched by `session_id`. All reads happen outside the session manager lock.
 //!
 //! Rule: when the signals disagree or say nothing clear, the state is `working`, never `needs_you`. Nothing here answers,
-//! types into or signals a session. The only text returned is one redacted line of at most 80 characters.
+//! types into or signals a session. Terminal text is returned only for `needs_you` (the question on screen, or the last
+//! line when a hook says so): one redacted line of at most 80 characters. Every other state carries no terminal text.
 use agent_app_sessions::{Probe, TailSummary, Turn};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -23,17 +24,30 @@ const BUSY_LIVE_MS: u64 = 3_000;
 pub enum State { NeedsYou, Working, Idle, Stuck, Stopped, Refused }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct SessionState { pub id: String, pub label: String, pub state: State, pub since: i64, pub reason: String, pub last_line_redacted: Option<String> }
+pub struct SessionState { pub id: String, pub label: String, pub state: State, pub since: i64, pub reason: String,
+    /// Only for `needs_you`: the question being asked (or the last terminal line), redacted, at most 80 characters.
+    pub last_line_redacted: Option<String> }
 
 // ---- Terminal text -------------------------------------------------------------------------------------------------
 
+/// A line that stands for "the screen was erased here" (a whole-line or display erase) or "input was written here". It
+/// has no letters, so it is never shown, and a real terminal line cannot contain it (control bytes are dropped).
+pub const RESET: &str = "\u{1}";
+
 /// Plain text lines from raw terminal output: escape sequences removed, cursor jumps and carriage returns treated as line
-/// breaks (a TUI redraws a frame by moving up and rewriting), frame characters trimmed, empty lines dropped. The first
-/// line is dropped when the tail starts mid-stream.
-pub fn screen_lines(bytes: &[u8], cut: bool) -> Vec<String> {
+/// breaks (a TUI redraws a frame by moving up and rewriting), frame characters trimmed, empty lines dropped. Erasing a
+/// whole line or the display leaves a [`RESET`] line. The first line is dropped when the tail starts mid-stream.
+#[cfg(test)]
+pub fn screen_lines(bytes: &[u8], cut: bool) -> Vec<String> { screen_lines_marked(bytes, cut, 0) }
+
+/// The plain text lines (see `screen_lines`) with a [`RESET`] line where the output after the last terminal input begins (`input_at` > 0).
+pub fn screen_lines_marked(bytes: &[u8], cut: bool, input_at: usize) -> Vec<String> {
+    const R: &[u8] = b"\n\x01\n";
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
+    let mut marked = input_at == 0 || input_at > bytes.len();
     while i < bytes.len() {
+        if !marked && i >= input_at { out.extend_from_slice(R); marked = true; }
         let b = bytes[i];
         if b == 0x1b {
             match bytes.get(i + 1) {
@@ -41,7 +55,9 @@ pub fn screen_lines(bytes: &[u8], cut: bool) -> Vec<String> {
                     let mut j = i + 2;
                     while j < bytes.len() && !(0x40..=0x7e).contains(&bytes[j]) { j += 1; }
                     match bytes.get(j) {
-                        Some(b'A' | b'B' | b'E' | b'F' | b'H' | b'f' | b'J' | b'd') => out.push(b'\n'),
+                        Some(b'J') => out.extend_from_slice(R),
+                        Some(b'K') if &bytes[i + 2..j] == b"2" => out.extend_from_slice(R),
+                        Some(b'A' | b'B' | b'E' | b'F' | b'H' | b'f' | b'd') => out.push(b'\n'),
                         Some(b'C') => out.push(b' '),
                         _ => {}
                     }
@@ -66,9 +82,11 @@ pub fn screen_lines(bytes: &[u8], cut: bool) -> Vec<String> {
         }
         i += 1;
     }
+    if !marked { out.extend_from_slice(R); }
     let text = String::from_utf8_lossy(&out);
     let mut lines: Vec<String> = text.split('\n').map(clean_line).filter(|l| !l.is_empty()).collect();
     if cut && !lines.is_empty() { lines.remove(0); }
+    lines.dedup_by(|a, b| a == RESET && b == RESET);
     lines
 }
 
@@ -82,9 +100,10 @@ pub enum Prompt { Permission, Question }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marker { Busy, InputBox }
 
-/// What the last lines of the terminal show: a menu waiting for a choice, and the last busy or idle marker.
+/// What the last lines of the terminal show: a menu waiting for a choice (its kind and last line), the line that asks
+/// the question, the last busy or idle marker, and the last erase or input ([`RESET`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ScreenRead { pub prompt: Option<(Prompt, usize)>, pub marker: Option<(Marker, usize)>, pub lines: usize }
+pub struct ScreenRead { pub prompt: Option<(Prompt, usize)>, pub asked: Option<usize>, pub marker: Option<(Marker, usize)>, pub reset: Option<usize>, pub lines: usize }
 
 /// Selection cursors of the two TUIs (Claude Code draws ❯, Codex ›). A plain `>` is not one: it starts quotes, diffs and
 /// shell text.
@@ -129,28 +148,38 @@ pub fn read_screen(lines: &[String]) -> ScreenRead {
     let mut r = ScreenRead { lines: lines.len(), ..Default::default() };
     let start = lines.len().saturating_sub(80);
     for i in start..lines.len() {
+        if lines[i] == RESET { r.reset = Some(i); continue; }
         let l = lines[i].to_lowercase();
         if l.contains("esc to interrupt") { r.marker = Some((Marker::Busy, i)); }
         else if l.contains("? for shortcuts") { r.marker = Some((Marker::InputBox, i)); }
         if question(&lines[i]) {
-            if let Some(end) = menu_after(lines, i) { r.prompt = Some((Prompt::Permission, end)); }
+            if let Some(end) = menu_after(lines, i) { r.prompt = Some((Prompt::Permission, end)); r.asked = Some(i); }
         }
         if footer(&lines[i]) {
             let from = i.saturating_sub(20);
             let has_cursor_option = lines[from..i].iter().any(|l| option(l).is_some_and(|(_, c, _)| c));
             let is_permission = r.prompt.is_some_and(|(p, end)| p == Prompt::Permission && i.saturating_sub(end) <= 4);
-            if has_cursor_option { r.prompt = Some((if is_permission { Prompt::Permission } else { Prompt::Question }, i)); }
+            if has_cursor_option {
+                if !is_permission {
+                    // The question is the line right above the first option.
+                    r.asked = (from..i).find(|&k| option(&lines[k]).is_some()).and_then(|k| k.checked_sub(1)).filter(|&k| k >= from && lines[k] != RESET && option(&lines[k]).is_none());
+                }
+                r.prompt = Some((if is_permission { Prompt::Permission } else { Prompt::Question }, i));
+            }
         }
     }
     r
 }
 
 impl ScreenRead {
-    /// A menu is waiting only when it is among the last lines and nothing busy or idle was drawn after it.
+    /// A menu is waiting only when it is among the last lines, nothing busy or idle was drawn after it, and the screen
+    /// was not erased and no input was written after it (a dismissed menu stays in the byte stream until something else
+    /// covers it; it counts again only when it is drawn anew).
     pub fn waiting(&self) -> Option<Prompt> {
         let (p, at) = self.prompt?;
         if self.lines.saturating_sub(at + 1) >= RECENT_LINES { return None; }
         if self.marker.is_some_and(|(_, m)| m > at) { return None; }
+        if self.reset.is_some_and(|r| r > at) { return None; }
         Some(p)
     }
     fn busy_last(&self) -> bool { self.marker.is_some_and(|(m, _)| m == Marker::Busy) }
@@ -159,9 +188,18 @@ impl ScreenRead {
 
 /// The last line that says something (letters or digits), redacted, at most 80 characters.
 pub fn last_line(lines: &[String]) -> Option<String> {
-    let line = lines.iter().rev().find(|l| l.chars().any(|c| c.is_alphanumeric()))?;
-    let red = agent_app_core::policy::redact(line);
-    Some(red.chars().filter(|c| !c.is_control()).take(80).collect())
+    lines.iter().rev().find(|l| l.chars().any(|c| c.is_alphanumeric())).map(|l| shown(l))
+}
+fn shown(line: &str) -> String { agent_app_core::policy::redact(line).chars().filter(|c| !c.is_control()).take(80).collect() }
+
+/// The only terminal text a state carries: for `needs_you`, the question of the waiting menu, or the last line when the
+/// menu is not on screen (a hook said so). Every other state: none.
+pub fn shown_line(state: State, lines: &[String], screen: &ScreenRead) -> Option<String> {
+    if state != State::NeedsYou { return None; }
+    match screen.asked.filter(|_| screen.waiting().is_some()).and_then(|k| lines.get(k)) {
+        Some(q) if q.chars().any(|c| c.is_alphanumeric()) => Some(shown(q)),
+        _ => last_line(lines),
+    }
 }
 
 // ---- Classification ------------------------------------------------------------------------------------------------
@@ -179,6 +217,8 @@ pub struct Observed<'a> {
     pub screen: ScreenRead,
     pub transcript: Option<&'a TailSummary>,
     pub hook: Option<&'a Hook>,
+    /// When this launch started (unix seconds). Hook lines written before it belong to an earlier process.
+    pub launched: Option<i64>,
     pub now: i64,
 }
 
@@ -207,8 +247,8 @@ pub fn classify(o: &Observed) -> (State, String, Option<i64>) {
             return (State::NeedsYou, match p { Prompt::Permission => "permission prompt on screen", Prompt::Question => "question on screen" }.into(), None);
         }
     }
-    // 2. The provider's own hook said so, and neither the terminal nor the log moved since.
-    if let Some(h) = o.hook {
+    // 2. The provider's own hook said so for this launch, and neither the terminal nor the log moved since.
+    if let Some(h) = o.hook.filter(|h| o.launched.is_none_or(|l| h.t >= l)) {
         let quiet_since = last_output.is_none_or(|t| h.t + 3 >= t) && o.transcript.is_none_or(|t| h.t + 3 >= t.modified);
         if quiet_since && !busy {
             match h.kind.as_str() {
@@ -250,8 +290,9 @@ pub fn classify(o: &Observed) -> (State, String, Option<i64>) {
 struct HookTail { claude: Option<u64>, codex: Option<u64>, last: HashMap<String, Hook> }
 static HOOKS: Mutex<Option<HookTail>> = Mutex::new(None);
 
-/// New hook lines since the last look (the first look starts at the last 64 KiB). Latest line per session id.
-fn hook_lines() -> HashMap<String, Hook> {
+/// New hook lines since the last look (the first look starts at the last 64 KiB). Latest line per session id. Call it
+/// outside the transcript-cache lock: it opens files.
+pub fn hook_lines() -> HashMap<String, Hook> {
     let Ok(mut g) = HOOKS.lock() else { return HashMap::new() };
     let h = g.get_or_insert_with(HookTail::default);
     for (path, off) in [(super::hooksignal::file(), &mut h.claude), (super::hooksignal::codex_file(), &mut h.codex)] {
@@ -287,10 +328,10 @@ fn parse_utc(s: &str) -> Option<i64> {
 
 pub(crate) fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
 
-/// States for a roster copied under the manager lock. Runs outside it (terminal tails, logs and the hook file).
-pub fn states(probes: &[Probe], tails: &mut agent_app_sessions::TailCache) -> Vec<SessionState> {
+/// States for a roster copied under the manager lock. Runs outside it (terminal tails and logs); `hooks` comes from
+/// [`hook_lines`], read before the transcript cache is locked.
+pub fn states(probes: &[Probe], tails: &mut agent_app_sessions::TailCache, hooks: &HashMap<String, Hook>) -> Vec<SessionState> {
     let now = now_s();
-    let hooks = hook_lines();
     tails.retain(&probes.iter().map(|p| p.info.id.as_str()).collect::<Vec<_>>());
     let mut since = SINCE.lock().ok();
     let map = since.as_mut().map(|g| g.get_or_insert_with(HashMap::new));
@@ -298,20 +339,21 @@ pub fn states(probes: &[Probe], tails: &mut agent_app_sessions::TailCache) -> Ve
     let mut seen_now: HashMap<String, (State, i64)> = HashMap::new();
     for p in probes {
         let s = &p.info;
-        let tail = p.pty_tail(PTY_TAIL);
-        let lines = screen_lines(&tail, tail.len() >= PTY_TAIL);
+        let (tail, input_at) = p.pty_tail_marked(PTY_TAIL);
+        let lines = screen_lines_marked(&tail, tail.len() >= PTY_TAIL, input_at);
+        let screen = read_screen(&lines);
         let (_, idle_ms) = p.output();
         let transcript = if p.running { p.transcript(tails) } else { None };
         let native = s.provider_session_id.as_deref().unwrap_or(&s.id);
-        let o = Observed { running: p.running, status: &s.status, exit_info: s.exit_info.as_deref(), idle_ms, screen: read_screen(&lines),
-            transcript: transcript.as_ref(), hook: hooks.get(native), now };
+        let o = Observed { running: p.running, status: &s.status, exit_info: s.exit_info.as_deref(), idle_ms, screen,
+            transcript: transcript.as_ref(), hook: hooks.get(native), launched: p.started_at, now };
         let (state, reason, hint) = classify(&o);
         let hint = hint.or_else(|| if state == State::Stopped { s.exit_at.as_deref().and_then(parse_utc) } else { None });
         let prev = map.as_ref().and_then(|m| m.get(&s.id).copied());
         let first_seen = match prev { Some((st, t)) if st == state => t, _ => now };
         let at = hint.map_or(first_seen, |h| h.min(now));
         seen_now.insert(s.id.clone(), (state, first_seen));
-        out.push(SessionState { id: s.id.clone(), label: s.label.clone(), state, since: at, reason, last_line_redacted: last_line(&lines) });
+        out.push(SessionState { id: s.id.clone(), label: s.label.clone(), state, since: at, reason, last_line_redacted: shown_line(state, &lines, &screen) });
     }
     if let Some(m) = map { *m = seen_now; }
     out
@@ -384,7 +426,7 @@ mod tests {
     }
 
     fn obs<'a>(idle_ms: Option<u64>, screen: ScreenRead, transcript: Option<&'a TailSummary>, hook: Option<&'a Hook>) -> Observed<'a> {
-        Observed { running: true, status: "running", exit_info: None, idle_ms, screen, transcript, hook, now: 1_000_000 }
+        Observed { running: true, status: "running", exit_info: None, idle_ms, screen, transcript, hook, launched: None, now: 1_000_000 }
     }
     fn tail(turn: Turn, age_s: i64) -> TailSummary { TailSummary { turn, modified: 1_000_000 - age_s, ..Default::default() } }
 
@@ -413,9 +455,13 @@ mod tests {
             let t = tail(turn, 60);
             assert_ne!(classify(&obs(Some(2_000), menu, Some(&t), None)).0, State::NeedsYou);
         }
-        // Declined with Esc: the TUI redraws a few lines and an input box whose footer is a mode line, not "? for shortcuts".
-        let declined = read_screen(&lines(&format!("{CLAUDE_BASH}  ⎿  Interrupted by user\r\n╭────╮\r\n│ >  │\r\n╰────╯\r\n  ⏵⏵ accept edits on (shift+tab to cycle)\r\n")));
-        assert_eq!(declined.waiting(), Some(Prompt::Permission), "the screen alone still shows the menu");
+        // Declined with Esc: the TUI erases the menu's lines and draws a few lines and an input box whose footer is a mode
+        // line, not "? for shortcuts". The erase alone is enough, with or without a log.
+        let after = "  ⎿  Interrupted by user\r\n╭────╮\r\n│ >  │\r\n╰────╯\r\n  ⏵⏵ accept edits on (shift+tab to cycle)\r\n";
+        let erase = format!("{}\x1b[2K\x1b[G", "\x1b[2K\x1b[1A".repeat(7));
+        let declined = read_screen(&lines(&format!("{CLAUDE_BASH}{erase}{after}")));
+        assert_eq!(declined.waiting(), None, "a menu erased after it was drawn is not waiting");
+        assert_ne!(classify(&obs(Some(60_000), declined, None, None)).0, State::NeedsYou, "no log: still not needs_you");
         let interrupted = tail(Turn::EndOfTurn, 2);
         assert_ne!(classify(&obs(Some(2_000), declined, Some(&interrupted), None)).0, State::NeedsYou);
         assert_eq!(classify(&obs(Some(60_000), declined, Some(&tail(Turn::EndOfTurn, 60)), None)).0, State::Idle);
@@ -424,6 +470,60 @@ mod tests {
             let t = tail(turn, 5);
             assert_eq!(classify(&obs(Some(2_000), menu, Some(&t), None)).0, State::NeedsYou);
         }
+    }
+    #[test] fn a_dismissed_menu_does_not_stay_needs_you() {
+        // First-run trust prompt (no log yet): Esc or a choice was typed and the TUI redrew a short frame without a
+        // known footer. The input written after the menu invalidates it even when nothing was erased.
+        let redraw = "\r\n  Exiting…\r\n";
+        let raw = format!("{CLAUDE_TRUST}{redraw}");
+        let input_at = CLAUDE_TRUST.len();
+        let typed = read_screen(&screen_lines_marked(raw.as_bytes(), false, input_at));
+        assert_eq!(typed.waiting(), None);
+        assert_eq!(classify(&obs(Some(120_000), typed, None, None)).0, State::Working);
+        // Input right after the menu and nothing printed since: not waiting either.
+        let just_typed = read_screen(&screen_lines_marked(CLAUDE_TRUST.as_bytes(), false, CLAUDE_TRUST.len()));
+        assert_eq!(just_typed.waiting(), None);
+        // Without that input the same bytes would still read as the menu (the case the input mark exists for).
+        assert_eq!(read_screen(&lines(&raw)).waiting(), Some(Prompt::Permission));
+        // Fresh evidence: the menu drawn anew after the input (arrow keys redraw the whole frame) counts again.
+        let moved = format!("{CLAUDE_BASH}{CLAUDE_BASH}");
+        let again = read_screen(&screen_lines_marked(moved.as_bytes(), false, CLAUDE_BASH.len()));
+        assert_eq!(again.waiting(), Some(Prompt::Permission));
+        // A redraw of the same menu (erase, then the menu) is still the menu.
+        let erase = format!("{}\x1b[2K\x1b[G", "\x1b[2K\x1b[1A".repeat(7));
+        assert_eq!(waiting(&format!("{CLAUDE_EDIT}{erase}{CLAUDE_EDIT}")), Some(Prompt::Permission));
+        // A display erase after a menu also clears it.
+        assert_eq!(waiting(&format!("{CODEX_RUN}\x1b[J")), None);
+        assert_eq!(waiting(&format!("{CODEX_RUN}\x1b[2J\x1b[H")), None);
+        // Erasing to the end of a line is ordinary drawing, not a clear.
+        assert_eq!(waiting(&format!("{CODEX_RUN}\x1b[K")), Some(Prompt::Permission));
+    }
+    #[test] fn hook_lines_from_before_this_launch_are_ignored() {
+        let none = ScreenRead::default();
+        let hook = Hook { t: 1_000_000 - 120, kind: "permission_prompt".into() };
+        let mut o = obs(Some(200_000), none, None, Some(&hook));
+        o.launched = Some(1_000_000 - 60);
+        assert_eq!(classify(&o).0, State::Working, "a resumed process has not asked anything yet");
+        o.launched = Some(1_000_000 - 120);
+        assert_eq!(classify(&o).0, State::NeedsYou, "written by this launch");
+        let done = Hook { t: 1_000_000 - 300, kind: "turn_complete".into() };
+        let mut o = obs(Some(200_000), none, None, Some(&done));
+        o.launched = Some(1_000_000 - 10);
+        assert_eq!(classify(&o).0, State::Working);
+    }
+    #[test] fn terminal_text_is_returned_only_for_needs_you() {
+        let l = lines(CLAUDE_BASH);
+        let screen = read_screen(&l);
+        assert_eq!(shown_line(State::NeedsYou, &l, &screen).as_deref(), Some("Do you want to proceed?"));
+        for st in [State::Working, State::Idle, State::Stuck, State::Stopped, State::Refused] {
+            assert_eq!(shown_line(st, &l, &screen), None, "{st:?}");
+        }
+        let ask = lines(CLAUDE_ASK);
+        assert_eq!(shown_line(State::NeedsYou, &ask, &read_screen(&ask)).as_deref(), Some("Which branch should I use?"));
+        // A hook said needs_you and no menu is on screen: the last line, redacted.
+        let out = vec![format!("token: \"{}\"", "z".repeat(30))];
+        let got = shown_line(State::NeedsYou, &out, &read_screen(&out)).unwrap();
+        assert!(!got.contains("zzzz"), "{got}");
     }
     #[test] fn a_silent_spinner_line_is_not_busy() {
         // The turn ended in a footer mode without "? for shortcuts", so the spinner line is still the last marker.
