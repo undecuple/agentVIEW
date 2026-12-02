@@ -48,6 +48,31 @@
       assert(document.documentElement.dataset.theme==='papercolor-light'&&getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()==='#eeeeee'&&document.querySelector('.brand-symbol').src.endsWith('/agentview-light.svg'),'PaperColor Light applies with the light mark');
       input('pref-theme','papercolor-dark');await save();
       assert(document.documentElement.dataset.theme==='papercolor-dark'&&getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()==='#1c1c1c','PaperColor Dark applies');
+      // Contrast of the 12 px chrome words against the page: body text and the needs-you amber at least 4.5:1, dim text at least 3:1, in every theme.
+      const lum=c=>{const v=c.match(/[\d.]+/g).slice(0,3).map(x=>{x/=255;return x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4;});return 0.2126*v[0]+0.7152*v[1]+0.0722*v[2];};
+      const tok=t=>{const e=document.createElement('span');e.style.color=`var(--${t})`;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c;};
+      const ratio=(a,b)=>{const x=lum(tok(a)),y=lum(tok(b));return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
+      const rgb=c=>{const n=c.match(/[\d.]+/g).map(Number);const k=c.startsWith('color(')?255:1;return [n[0]*k,n[1]*k,n[2]*k,n.length>3?n[3]:1];};
+      const over=(top,under)=>top[3]>=1?top:[0,1,2].map(i=>top[i]*top[3]+under[i]*(1-top[3])).concat(1);
+      const bgOf=el=>{const c=rgb(getComputedStyle(el).backgroundColor);return c[3]>=1?c:over(c,el.parentElement?bgOf(el.parentElement):rgb(tok('bg')));};
+      const lumOf=v=>{const w=v.slice(0,3).map(x=>{x/=255;return x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4;});return 0.2126*w[0]+0.7152*w[1]+0.0722*w[2];};
+      const shown=el=>{const b=bgOf(el),x=lumOf(over(rgb(getComputedStyle(el).color),b)),y=lumOf(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
+      for(const theme of ['dark','light','papercolor-light','papercolor-dark']){
+        input('pref-theme',theme);await save();await until(()=>document.documentElement.dataset.theme===theme,'theme '+theme);
+        for(const [t,min] of [['text',4.5],['yellow',4.5],['muted',3]]){const r=ratio(t,'bg');assert(r>=min,`${theme}: --${t} on --bg is ${r.toFixed(2)}:1, needs ${min}:1`);}
+        // Computed text and background together (the background read through transparent parents): an enabled Start button under
+        // hover, with the stylesheet's hover rules copied in place for a class, and the preferences warning.
+        {const start=$('live-start'),notice=$('preferences-notice'),wasDisabled=start.disabled,wasText=notice.textContent,added=[];
+          const walk=list=>{for(let i=0;i<list.length;i++){const r=list[i];if(r instanceof CSSStyleRule){if(r.selectorText.includes(':hover')){const box=r.parentRule||r.parentStyleSheet;box.insertRule(r.cssText.replaceAll(':hover','.test-hover'),i+1);added.push(box.cssRules[i+1]);i++;}}else if(r.cssRules)walk(r.cssRules);}};
+          for(const sheet of document.styleSheets)walk(sheet.cssRules);
+          try{
+            start.disabled=false;start.classList.add('test-hover');notice.textContent='Saved preferences could not be read; defaults are shown.';
+            for(const [el,what] of [[start,'Start button under hover'],[notice,'preferences warning']]){const r=shown(el);assert(r>=4.5,`${theme}: ${what} text is ${r.toFixed(2)}:1 on its background, needs 4.5:1`);}
+          }finally{
+            start.classList.remove('test-hover');start.disabled=wasDisabled;notice.textContent=wasText;
+            for(const rule of added.reverse()){const box=rule.parentRule||rule.parentStyleSheet;box.deleteRule([...box.cssRules].indexOf(rule));}
+          }}
+      }
       input('pref-theme','light');await save();
     }else if(TEST_PHASE==='restart'){
       await until(()=>!$('usage').hidden&&$('usage-notice').textContent.includes('Showing saved'),'saved default Usage page loads on fast startup');

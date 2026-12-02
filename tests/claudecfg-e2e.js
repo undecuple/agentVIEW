@@ -14,7 +14,8 @@
     assert(!/SECRET-TOKEN|sk-synthetic|--flag-arg|synthetic-address-value/.test(page),'no env value, argument, header or account detail reaches the page');
     assert($('cc-mcp').textContent.includes('deploy-tool')&&$('cc-body').textContent.includes('has secrets, hidden'),'MCP names shown, secrets only flagged');
     assert($('cc-projects').textContent==='2'&&$('cc-untrusted').textContent==='1'&&$('cc-missing').textContent==='1','counts');
-    assert($('cc-note').textContent.includes('account data (not shown)'),'account data noted, not shown');
+    assert($('cc-help').title.includes('account data (not shown)')&&$('cc-help').getAttribute('aria-label')===$('cc-help').title,'account data noted in the ? mark, not shown');
+    assert(!$('cc-note').textContent.includes('environment variables'),'page head is one short line');
     // Settings and inventory tabs: structure only
     window.AppCcTabs.select('settings');
     await until(()=>$('cs-allow').textContent==='2','settings loaded');

@@ -182,8 +182,8 @@ collapse or bar change:
   prompt chips, Start (only while stopped), Stop process and `⋯`. The `⋯` menu holds Rename, Resume saved ID,
   Changes, the session identity, Remote Control, copy-on-select and Remove project. Turning Remote Control on and
   removing a project still ask for a confirmation, which shows the full explanation. When the terminal column is
-  560 px or narrower the bar hides its copy buttons, and the `⋯` menu then offers Copy last 100 lines and Copy all
-  output (Ctrl+Shift+C still copies a selection).
+  760 px or narrower the bar hides its copy buttons, so the name, state and provider still fit, and the `⋯` menu then
+  offers Copy last 100 lines and Copy all output (Ctrl+Shift+C still copies a selection).
 - **Saved sessions not running** (after a restart, or stopped with a saved ID) show as one line above the tab strip:
   a short summary, `Resume all (N)` and one `Resume` button per session, scrolling sideways when they do not fit.
   Nothing resumes until you press one. Hints, notices and the selected session's banner share one line under the bar.
@@ -209,5 +209,6 @@ while the Board or Sessions is shown, or the switcher is open, and the window is
 state timer), so they never disagree; the reason is in each tooltip. Each state row names the launch and process
 status it was read for; a row that disagrees with the newer roster (read before a start or a stop, or for an earlier
 launch) is not shown, and the tab shows the process state until a read taken after the start or stop arrives. While
-N sessions need you, the window title starts with `(N)`. The list and prompt-chip toggles are remembered in this
+N sessions need you, the window title starts with `(N)`; a close status (a failed close, until the
+next close attempt) is not replaced by it. The session bar shows the provider once (`alpha lead · needs you · Claude Code`); in a column of 1050 px or less it keeps the short name (`· Claude`, `· Codex`) rather than dropping it. A Resume all refusal marker on a tab takes the error colour of the refused state, never the needs-you amber. The list and prompt-chip toggles are remembered in this
 browser view only (`agentview.liveRoster`, `agentview.liveQuick`).

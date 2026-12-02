@@ -6,6 +6,15 @@
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function until(fn,label){for(let i=0;i<200;i++){if(await fn())return;await sleep(100);}throw Error(`timeout ${label}`);}
   const visible=e=>{const s=getComputedStyle(e);if(s.visibility==='hidden'||s.display==='none'||+s.opacity===0)return false;for(let p=e;p;p=p.parentElement)if(p.hidden||getComputedStyle(p).display==='none')return false;return true;};
+  // One frame level: a bordered box (all four sides, at least 120x40, not a control) inside another one is a nested frame.
+  // A dialog or a positioned layer (drop-down, menu) starts a new level.
+  const layer=e=>{const s=getComputedStyle(e);return e.tagName==='DIALOG'||s.position==='fixed'||s.position==='absolute';};
+  const isFrame=e=>{if(['BUTTON','INPUT','SELECT','TEXTAREA','DIALOG'].includes(e.tagName))return false;const s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;
+    if(!['top','right','bottom','left'].every(k=>parseFloat(s[`border-${k}-width`])>0&&!['none','hidden'].includes(s[`border-${k}-style`])))return false;const r=e.getBoundingClientRect();return r.width>=120&&r.height>=40;};
+  const name=e=>e.id?'#'+e.id:e.tagName.toLowerCase()+[...e.classList].map(c=>'.'+c).join('');
+  function nestedFrames(){const out=[];for(const e of document.querySelectorAll('body *')){if(!e.getClientRects().length||!isFrame(e)||layer(e))continue;
+    for(let p=e.parentElement;p&&p!==document.body;p=p.parentElement){if(layer(p))break;if(isFrame(p)){out.push(`${name(e)} in ${name(p)}`);break;}}}return out;}
+  const framesSeen=new Set();
   function audit(){
     const boxes=[];const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     while(walker.nextNode()){
@@ -42,12 +51,13 @@
       const c=p.getBoundingClientRect();if(c.width===0)continue;
       if(b.q.right>c.right+1.5||b.q.left<c.left-1.5)clipped.push('SPILL '+b.el.tagName+'#'+(b.el.id||b.el.className)+' in '+p.tagName+'#'+(p.id||p.className)+' '+b.t);
     }
-    return {hits,clipped,scrollX:document.documentElement.scrollWidth>window.innerWidth+1};
+    const frames=nestedFrames();frames.forEach(f=>framesSeen.add(f));
+    return {hits,clipped,frames,scrollX:document.documentElement.scrollWidth>window.innerWidth+1};
   }
   const out=[];
   async function check(view,scale){
     await sleep(400);const r=audit();
-    report('audit',`${view}@${scale}% w=${innerWidth} overlaps=${r.hits.length} clipped=${r.clipped.length} hscroll=${r.scrollX} ${r.hits.slice(0,6).join(' ;; ')} ${[...new Set(r.clipped)].slice(0,5).join(' ;; ')}`);
+    report('audit',`${view}@${scale}% w=${innerWidth} overlaps=${r.hits.length} clipped=${r.clipped.length} frames=${r.frames.length} hscroll=${r.scrollX} ${r.frames.slice(0,3).join(' ;; ')} ${r.hits.slice(0,6).join(' ;; ')} ${[...new Set(r.clipped)].slice(0,5).join(' ;; ')}`);
     return r;
   }
   const views=[['board','show-board'],['sessions','show-live'],['overview','show-overview'],['flow','show-flow'],['notes','show-notes'],['cc','show-cc'],['usage','show-usage'],['settings','show-settings']];
@@ -110,6 +120,7 @@
         report('capture',`${name}-${scale}`);await sleep(1300);
       }
     }
+    if(framesSeen.size)throw new Error('nested frames: '+[...framesSeen].slice(0,6).join(' ;; '));
     report('result','pass');
   }catch(e){report('result',`fail ${e.message}`);}
 })();

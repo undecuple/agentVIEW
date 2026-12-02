@@ -217,10 +217,8 @@ pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' '
 pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" => Some(("text/html; charset=utf-8", include_str!("../../ui/workspace.html"))),
-        "/workspace.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/workspace.css"))),
         "/usage.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/usage.js"))),
         "/settings.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/settings.js"))),
-        "/settings.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/settings.css"))),
         "/overview.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/overview.js"))),
         "/resumestate.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/resumestate.js"))),
         "/roles.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/roles.js"))),
@@ -240,8 +238,6 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/docs.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/docs.js"))),
         "/claudecfg.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/claudecfg.js"))),
         "/notes.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/notes.js"))),
-        "/identity.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/identity.css"))),
-        "/calm.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/calm.css"))),
         "/terminal.css" => Some(("text/css; charset=utf-8", include_str!("../../ui/terminal.css"))),
         "/prefs.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/prefs.js"))),
         "/live.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/live.js"))),

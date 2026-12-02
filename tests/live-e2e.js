@@ -234,7 +234,7 @@
     $('usage-period').value='all';$('usage-period').dispatchEvent(new Event('change'));
     assert($('usage-help').title.includes('never estimated')&&$('usage-help').title.includes('no credential or billing request')&&!$('usage').textContent.includes('SYNTHETIC_CONTENT_MUST_NOT_PERSIST'),'usage does not expose content or estimate plan limits');
     assert(document.documentElement.scrollWidth<=window.innerWidth+1,'usage tables scroll locally without widening the page');
-    document.querySelector('.demo-pill').textContent='SYNTHETIC USAGE FIXTURES';document.scrollingElement.scrollTop=0;
+    document.scrollingElement.scrollTop=0;
     report('capture','usage');await new Promise(r=>setTimeout(r,1400));
     $('usage-days').closest('.usage-scroll').scrollIntoView({block:'center'});
     report('capture','usage-daily');await new Promise(r=>setTimeout(r,1400));
@@ -501,6 +501,8 @@
     assert(!$('live-resume-result').hidden&&/Not resumed \(1\)/.test($('live-resume-result').textContent)&&item&&/Codex CLI has not been inspected/.test(item.textContent),'the Not resumed list keeps the refusal text');
     const mark=$('live-tabs').querySelector(`[data-tab="${cx.id}"] .live-tab-refused`);
     assert(mark&&/^Not resumed: Codex CLI has not been inspected/.test(mark.title),'the refused session\'s tab carries a marker with the reason');
+    {const tok=t=>{const e=document.createElement('span');e.style.color=`var(--${t})`;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c;},cs=getComputedStyle(mark);
+      assert(cs.color===tok('red')&&cs.borderTopColor===tok('red')&&cs.color!==tok('yellow'),'the refusal marker takes the error colour of the refused state, never the needs-you amber');}
     assert(!$('live-tabs').querySelector(`[data-tab="${cl.id}"] .live-tab-refused`),'the resumed session has no marker');
     const act=item.querySelector('[data-refusal-action=cli]');assert(act&&act.textContent==='Inspect','a CLI refusal offers Inspect');
     act.click();await until(()=>!$('live-register').disabled&&$('live-tool').textContent.toLowerCase().includes('synthetic codex'),'Inspect from the Not resumed list inspects again');
@@ -538,7 +540,7 @@
     const li=$('live-resume-result').querySelector(`[data-refused="${noId.id}"]`);
     assert(li&&/Saved session ID is missing/.test(li.textContent)&&!li.querySelector('[data-refusal-action=cli],[data-refusal-action=register]'),'a missing saved ID is listed with its reason');
     li.querySelector('[data-refusal-action=identity]').click();
-    await until(()=>$('live-name').textContent===(noId.display_name||noId.label)&&$('live-roster').querySelector(`[data-session="${noId.id}"][aria-pressed=true]`),'Open session selects the refused session');
+    await until(()=>$('live-name').textContent===(noId.display_name||noId.label).replace(/ · (Claude|Codex)$/,'')&&$('live-roster').querySelector(`[data-session="${noId.id}"][aria-pressed=true]`),'Open session selects the refused session');
     assert($('live-start').disabled,'its own Resume stays disabled until the identity is reviewed');
     report('phase','live-autoresume');
   }
@@ -547,7 +549,7 @@
     if(TEST_LAYOUT){const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:TEST_THEME},p.revision);await until(()=>document.documentElement.dataset.theme===TEST_THEME,'Niri fixture theme applied');}
     $('show-live').click();assert(!$('live').hidden&&$('home').hidden,'live view opens');
     assert(!$('live-setup').open&&$('live-more-panel').hidden,'the New session drop-down and the session menu start closed');
-    assert(!document.querySelector('.demo-note')&&document.querySelector('.demo-pill').textContent==='LOCAL CLI SESSIONS','live view has no simulated-session claim');
+    assert(!document.querySelector('.demo-note')&&!document.querySelector('.demo-pill'),'live view has no simulated-session claim and no topbar label');
     for(const provider of ['claude','codex']){
       $('live-provider').value=provider;$('live-provider').dispatchEvent(new Event('change'));
       if(TEST_PHASE==='first')$('live-probe').click();
@@ -577,7 +579,15 @@
         assert((await snapshot()).every(s=>s.status==='registered'||s.status==='running'),'registration does not launch');
         if(project==='alpha'){
           const s0=(await snapshot())[0];
-          assert(s0.display_name==='alpha · alpha coordinator · Claude'.replace('alpha · alpha coordinator','alpha coordinator')&&$('live-name').textContent===s0.display_name,'clear session name shown in header');
+          assert(s0.display_name==='alpha coordinator · Claude'&&$('live-name').textContent==='alpha coordinator'&&!/Claude.*Claude Code/.test($('live-name').textContent),'clear session name in the bar, the provider shown once');
+          { // The provider label stays visible in the bar: the full name in a wide column (1200 px), the short one at 640 px.
+            const panel=document.querySelector('#live .live-terminal-panel'),kind=$('live-kind'),id=document.querySelector('#live .live-id');
+            const visible=()=>{const r=kind.getBoundingClientRect(),c=id.getBoundingClientRect();return getComputedStyle(kind).display!=='none'&&r.width>0&&r.left>=c.left-1&&r.right<=c.right+1&&r.right<=window.innerWidth;};
+            try{
+              for(const [w,text] of [['1200px','· Claude Code'],['640px','· Claude']]){panel.style.minWidth=panel.style.maxWidth=w;
+                await until(()=>visible()&&kind.innerText.trim()===text,`${w} session bar: the provider label "${text}" is visible`);report('check',`${w} session bar: the provider label "${text}" is visible`);}
+            }finally{panel.style.minWidth=panel.style.maxWidth='';}
+          }
           assert(!s0.remote_control&&$('live-remote-state').textContent==='Off'&&!$('live-remote').hidden,'Remote Control starts off for Claude');
           $('live-remote-enable').click();assert(!$('live-remote-confirm').hidden,'enabling needs an explicit confirmation');
           $('live-remote-confirm').click();await until(async()=>(await snapshot())[0].remote_control===true,'Remote Control saved');
