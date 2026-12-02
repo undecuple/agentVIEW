@@ -90,8 +90,70 @@ fn two_projects_exact_ids_and_controlling_terminals() {
     manager.set_max_active(2); // the limit check itself, without starting 30 processes
     let c=manager.create("Third",&fixture.a).unwrap();
     assert!(manager.start(&c.id).unwrap_err().contains("Live session limit reached (2 at once)"));
+    // Stopped by hand: no marker. Stopped because the app closed: marked, so a resume at the next start can tell them apart.
+    let first=manager.list().unwrap().into_iter().find(|s|s.label=="Project A").unwrap();
+    let stopped=manager.stop(&first.id,&first.generation).unwrap();
+    assert_eq!((stopped.status.as_str(),stopped.exit_info.as_deref()),("stopped",None));
+    // At the limit, resuming a stopped session (as Resume all and the resume at startup do) is refused with the limit as the
+    // reason, and the record keeps its saved ID and status, so it can be resumed once a slot is free.
+    manager.set_max_active(1);
+    let refused=manager.start(&first.id).unwrap_err();
+    assert!(refused.contains("Live session limit reached (1 at once)"),"{refused}");
+    let kept=manager.get(&first.id).unwrap();
+    assert_eq!((kept.status.as_str(),kept.provider_session_id.as_deref()),("stopped",stopped.provider_session_id.as_deref()));
     manager.shutdown().unwrap();
     assert!(manager.list().unwrap().iter().all(|s|s.status=="stopped" || !s.attempted));
+    let marks:Vec<(String,Option<String>)>=manager.list().unwrap().into_iter().filter(|s|s.attempted).map(|s|(s.label,s.exit_info)).collect();
+    assert_eq!(marks,vec![("Project A".to_string(),None),("Project B".to_string(),Some(crate::CLOSED_WITH_APP.to_string()))]);
+}
+
+#[test]
+fn close_marker_and_interruption_count_only_for_the_last_close() {
+    let fixture=Fixture::new();let mut manager=fixture.manager();
+    let crashed=manager.create("Crashed",&fixture.a).unwrap();
+    let closed=manager.create("Closed",&fixture.b).unwrap();
+    let c=manager.start(&crashed.id).unwrap();ready(&mut manager,&c);
+    drop(manager); // a crash or reboot: found interrupted at the next start
+    let mut manager=fixture.manager();
+    let state=|m:&mut SessionManager,id:&str|{let s=m.get(id).unwrap();(s.status,s.exit_info)};
+    assert_eq!(state(&mut manager,&crashed.id),("interrupted".into(),None));
+    let d=manager.start(&closed.id).unwrap();ready(&mut manager,&d);
+    manager.shutdown().unwrap();drop(manager); // run 1: "Closed" was running; "Crashed" was left alone
+    let mut manager=fixture.manager();
+    assert_eq!(state(&mut manager,&closed.id),("stopped".into(),Some(CLOSED_WITH_APP.into())));
+    assert_eq!(state(&mut manager,&crashed.id),("stopped".into(),None),"an interruption not resumed in that run is no longer one");
+    manager.shutdown().unwrap();drop(manager); // run 2: nothing started
+    let mut manager=fixture.manager();
+    assert_eq!(state(&mut manager,&closed.id),("stopped".into(),None),"the marker of an earlier close is cleared");
+    assert!(manager.list().unwrap().iter().all(|s|s.provider_session_id.is_some()),"both stay resumable by hand");
+}
+
+#[test]
+fn a_second_shutdown_keeps_the_close_marks_and_shutdown_rewrites_only_what_it_stopped() {
+    let fixture=Fixture::new();let mut manager=fixture.manager();
+    let kept=manager.create("Kept running",&fixture.a).unwrap();
+    let ended=manager.create("Ended by itself",&fixture.b).unwrap();
+    let by_hand=manager.create("Stopped by hand",&fixture.a).unwrap();
+    let k=manager.start(&kept.id).unwrap();ready(&mut manager,&k);
+    let e=manager.start(&ended.id).unwrap();ready(&mut manager,&e);
+    let h=manager.start(&by_hand.id).unwrap();ready(&mut manager,&h);
+    manager.stop(&h.id,&h.generation).unwrap();
+    manager.write(&e.id,&e.generation,b"exit3\n").unwrap();
+    let until=Instant::now()+Duration::from_secs(5);
+    while manager.list().unwrap().iter().find(|s|s.id==ended.id).unwrap().status!="exited" {
+        assert!(Instant::now()<until,"session did not exit");thread::sleep(Duration::from_millis(20));
+    }
+    let state=|m:&mut SessionManager,id:&str|{let s=m.get(id).unwrap();(s.status,s.exit_info)};
+    manager.shutdown().unwrap();
+    // A deferred close stops the sessions, then closes the window again; that second request must not undo the first close.
+    manager.shutdown().unwrap();
+    assert_eq!(state(&mut manager,&kept.id),("stopped".into(),Some(CLOSED_WITH_APP.into())),"the second shutdown keeps the mark");
+    assert_eq!(state(&mut manager,&ended.id),("exited".into(),Some("exit 3".into())),"a session that ended by itself keeps its exit");
+    assert_eq!(state(&mut manager,&by_hand.id),("stopped".into(),None),"a session stopped by hand stays unmarked");
+    drop(manager);
+    let mut manager=fixture.manager();
+    assert_eq!(state(&mut manager,&kept.id),("stopped".into(),Some(CLOSED_WITH_APP.into())),"the next start still sees it");
+    assert_eq!(state(&mut manager,&ended.id),("exited".into(),Some("exit 3".into())));
 }
 
 #[test]

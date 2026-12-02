@@ -19,8 +19,28 @@ done
 export AGENT_APP_DATA_DIR="$run/data" AGENT_APP_CONFIG="$run/config/allowlist.toml"
 export AGENT_APP_TEST_POLL_MS=300 AGENT_APP_TEST_LIVE=1 AGENT_APP_TEST_CLAUDE="$run/claude-fixture" AGENT_APP_TEST_CODEX="$run/codex-fixture" AGENT_APP_TEST_PROJECT_ROOT="$run"
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
-for phase in first restart; do
+for phase in first restart autoresume; do
   export AGENT_APP_TEST_PHASE="$phase"
+  # The second run left Claude running and closed: the app marks it as closed with the app; Codex was stopped by hand.
+  if [ "$phase" = autoresume ]; then python3 -I - "$run/data/sessions/sessions.sqlite3" <<'PY'
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]);rows=dict(c.execute("SELECT provider,status||'/'||coalesce(exit_info,'-') FROM sessions"))
+assert rows=={'claude':'stopped/closed with the app','codex':'stopped/-'},rows
+print("close marks:",rows)
+# Two stale entries the third run must leave alone: one marked by an older close, one interrupted by an older crash. Their saved
+# launch recipe is outdated, so a start refuses them (Register again) and nothing runs; the third close then clears both.
+import uuid
+c.row_factory=sqlite3.Row;src=dict(c.execute("SELECT * FROM sessions WHERE provider='codex'").fetchone())
+for label,status,info in (('Stale marked','stopped','closed with the app'),('Stale interrupted','interrupted',None)):
+  row={**src,'id':str(uuid.uuid4()),'label':label,'provider_session_id':str(uuid.uuid4()),'recipe':'outdated-recipe-fixture','status':status,'exit_info':info,'exit_at':None,'generation':''}
+  c.execute(f"INSERT INTO sessions ({','.join(row)}) VALUES ({','.join('?'*len(row))})",list(row.values()))
+# A third one interrupted after its identity was attempted but never saved: refused with "Open session" (identity review).
+for label in ('Stale no id',):
+  row={**src,'id':str(uuid.uuid4()),'label':label,'provider_session_id':None,'attempted':1,'status':'interrupted','exit_info':None,'exit_at':None,'generation':''}
+  c.execute(f"INSERT INTO sessions ({','.join(row)}) VALUES ({','.join('?'*len(row))})",list(row.values()))
+c.commit()
+PY
+  fi
   # Simulate a crash or reboot between the phases: sessions the app was running are found "interrupted" at the next start.
   if [ "$phase" = restart ]; then python3 -I - "$run/data/sessions/sessions.sqlite3" <<'PY'
 import sqlite3,sys
@@ -55,6 +75,15 @@ assert a['provider']=='claude' and b['provider']=='codex'
 assert (run/'beta/.bootstrap-count').read_text()=='1'
 assert b'SYNTHETIC_CONTENT_MUST_NOT_PERSIST' not in (run/'data/sessions/sessions.sqlite3').read_bytes()
 print('GUI fixture isolation and no input replay: PASS')
+PY
+# Only the last close counts: the third run closed with Claude running and never ran the stale entries.
+python3 -I - "$run/data/sessions/sessions.sqlite3" <<'PY'
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]);rows=dict(c.execute("SELECT label,status||'/'||coalesce(exit_info,'-')||'/'||attempted FROM sessions WHERE label LIKE 'Stale%' OR provider='claude'"))
+assert rows['Stale marked']=='stopped/-/1' and rows['Stale interrupted']=='stopped/-/1',rows
+assert rows['Stale no id']=='interrupted/-/1',rows  # no saved ID: stays interrupted so its identity can still be reviewed
+assert [v for k,v in rows.items() if not k.startswith('Stale')]==['stopped/closed with the app/1'],rows
+print('Stale close marks cleared at the next close: PASS')
 PY
 echo "Live GUI checks: PASS ($run)"
 # Consent-gated write: the page wrote HANDOFF.md into the fixture folder, and the backup holds the first version

@@ -185,3 +185,12 @@ fn close_behavior_defaults_to_stop_validates_and_old_records_without_it_still_lo
     assert!(store.settings_save(2,bad).is_err());
     assert_eq!(raw(&path).0,2);
 }
+
+#[test]
+fn resume_on_start_is_off_by_default_and_for_settings_saved_before_it_existed(){
+    assert!(!AppSettings::default().resume_on_start);
+    let (_temp,path,store)=fixture();
+    let mut older=serde_json::to_value(AppSettings::default()).unwrap();older.as_object_mut().unwrap().remove("resume_on_start");
+    seed(&path,1,1,&json!({"version":1,"settings":older}).to_string());
+    let loaded=store.settings_snapshot().unwrap();assert!(loaded.recovery.is_none());assert!(!loaded.settings.resume_on_start);
+}

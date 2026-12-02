@@ -11,6 +11,13 @@
   // Opt-in resume after a restart: lists sessions that are interrupted, or stopped with a saved conversation, and resumes only the ones a person confirms, by exact saved ID. Nothing is resent.
   let resumeAll=false,armedFocus=false;
   const resumable=s=>s.status==='interrupted'||((s.status==='stopped'||s.status==='exited')&&!!s.provider_session_id);
+  // Resume all and the optional resume at startup keep each refusal's own text: a marker on that session's tab and a "Not resumed"
+  // list under the resume card, with an action where one exists. A refusal is dropped once that session runs or its CLI is inspected again.
+  const CLOSED='closed with the app',AUTOKEY='agentview.resumeOnStartDone';
+  let refusals=new Map(),resumeOutcome=null,autoDone=false,toolsReady=Promise.resolve();
+  // 'register': the saved executable, version or recipe no longer matches (follow CLI updates off, or a new recipe). Inspect cannot fix that.
+  const REGISTER_AGAIN='Saved CLI executable/version/recipe changed; review and register a new session before launch';
+  const refusalKind=text=>/project directory/i.test(text)?'folder':/identity|bootstrap|session ID/i.test(text)?'identity':/register a new session|recipe/i.test(text)?'register':/inspect|probe|CLI|executable/i.test(text)?'cli':'';
   // Follow: which conversation each Claude session really continues (after /resume inside the CLI). The app checks the project's
   // transcript folder at most every 30 s per session (the page asks every 5 s and gets the saved answer in between); it switches only an unambiguous running session, and otherwise only shows the newer one.
   let follows=new Map(),followSig='';
@@ -70,7 +77,9 @@
         else if(e.key==='Enter'||e.key===' '){e.preventDefault();select(id);return;}
         if(j>=0){e.preventDefault();select(tabs[j],true);}
       };
-      tab.append(dot,label,x);strip.append(tab);
+      const r=refusals.get(id);let mark=null;
+      if(r){mark=document.createElement('span');mark.className='live-tab-refused';mark.textContent='!';mark.title=`Not resumed: ${r.reason}`;mark.setAttribute('aria-label',`Not resumed: ${r.reason}`);tab.title+=` · Not resumed: ${r.reason}`;}
+      tab.append(...[dot,label,mark,x].filter(Boolean));strip.append(tab);
     });
     const closed=sessions.filter(s=>!tabs.includes(s.id));add.replaceChildren();
     const head=document.createElement('option');head.value='';head.textContent='+';add.append(head);
@@ -87,15 +96,67 @@
     const all=document.createElement('button');all.type='button';all.id='live-resume-all';all.disabled=busy||!list.length;all.textContent=resumeAll?`Confirm: resume all ${list.length}`:`Resume all (${list.length})`;
     all.onclick=async()=>{
       if(!resumeAll){resumeAll=true;armedFocus=true;renderResume();return;}
-      resumeAll=false;if(busy)return;busy=true;mutation++;render();let ok=0,fail=0;
-      for(const s of list){try{const started=await invoke('live_start',{id:s.id});sessions=sessions.map(x=>x.id===s.id?started:x);ok++;}catch{fail++;}}
-      busy=false;mutation++;rosterSig='';notice(`Resumed ${ok} session${ok===1?'':'s'}${fail?`, ${fail} could not start (open it to see why)`:''}. No prompt was sent automatically.`);await refresh();render();
+      resumeAll=false;if(busy)return;await resumeSessions(list,0,false);
     };
     row.append(all);box.replaceChildren(head,row);
     if(armedFocus){armedFocus=false;all.focus();}
   }
+  // Why a session cannot be resumed before asking the backend (the same checks that disable its own Resume button).
+  function precheck(s){
+    if(!tools.has(s.provider)){const was=changedTools.get(s.provider);return was?`${providerName(s.provider)} CLI changed since your Inspect (${was.changed}); inspect it again`:`${providerName(s.provider)} CLI has not been inspected in this app; inspect it first`;}
+    if((s.attempted||s.bootstrap_attempted)&&!s.provider_session_id)return 'Saved session ID is missing; review this session\'s identity first';
+    return '';
+  }
+  // One at a time (with `gap` ms between starts at startup). Only live_start is called: nothing is typed into a session.
+  // A start that gives no answer within START_WAIT ms is listed as not resumed so the others still go ahead; busy is always
+  // cleared, even when something throws.
+  const START_WAIT=60000;
+  function startOrTimeout(id){
+    let timer;const late=new Promise((_,no)=>{timer=setTimeout(()=>no(Error(`No answer from the start within ${START_WAIT/1000} s; it may still be starting, so check this session before resuming it again`)),START_WAIT);});
+    return Promise.race([invoke('live_start',{id}),late]).finally(()=>clearTimeout(timer));
+  }
+  async function resumeSessions(list,gap,auto){
+    busy=true;mutation++;render();let ok=0;const refused=[];
+    try{
+      for(const [i,s] of list.entries()){
+        if(i&&gap)await new Promise(r=>setTimeout(r,gap));
+        openTab(s.id);notice(`${auto?'Resuming at startup':'Resuming'} ${i+1} of ${list.length}: ${s.display_name||s.label}…`);
+        // The 30-session limit is the session manager's own check: live_start refuses with that reason, listed like any other.
+        let why=precheck(s);
+        if(!why){try{const started=await startOrTimeout(s.id);sessions=sessions.map(x=>x.id===s.id?started:x);refusals.delete(s.id);ok++;continue;}catch(e){why=String(e);}}
+        refusals.set(s.id,{reason:why,kind:refusalKind(why)});refused.push(s.id);
+      }
+    }catch(e){notice(`Resume stopped: ${String(e)}`);}
+    finally{resumeOutcome={auto,refused};busy=false;mutation++;rosterSig='';}
+    notice(`${auto?'Resumed at startup':'Resumed'} ${ok} session${ok===1?'':'s'}${refused.length?`; ${refused.length} not resumed (listed below)`:''}. No prompt was sent automatically.`);
+    await refresh().catch(()=>{});render();
+  }
+  function refusalAction(s,r){
+    const b=document.createElement('button');b.type='button';b.dataset.refusalAction=r.kind;b.disabled=busy;
+    if(r.kind==='cli'){b.textContent='Inspect';b.title=`Inspect the ${providerName(s.provider)} CLI again (Provider & project setup)`;b.onclick=()=>{$('live-setup').open=true;$('live-provider').value=s.provider;showTool();$('live-probe').click();};}
+    else if(r.kind==='folder'||r.kind==='register'){b.textContent='Register again';b.title='Fill in Provider & project setup with this name and the saved folder';
+      b.onclick=()=>{$('live-setup').open=true;$('live-provider').value=s.provider;showTool();$('live-label').value=s.label;$('live-directory').value=s.project_dir;$('live-directory').focus();
+        notice(r.kind==='folder'?'Correct the folder if it moved, then press Register project. The old entry stays until you remove it.':'Review the CLI above, then press Register project: the new entry uses the inspected CLI. The old entry stays until you remove it.');};}
+    else if(r.kind==='identity'){b.textContent='Open session';b.title='Open this session to review its saved identity';b.onclick=()=>select(s.id);}
+    else return null;
+    return b;
+  }
+  function renderOutcome(){
+    const box=$('live-resume-result');
+    for(const id of [...refusals.keys()]){const s=sessions.find(x=>x.id===id);if(s?active(s):tabsLoaded)refusals.delete(id);}
+    const ids=resumeOutcome?resumeOutcome.refused.filter(id=>refusals.has(id)&&sessions.some(s=>s.id===id)):[];
+    box.hidden=!ids.length;if(!ids.length){box.replaceChildren();return;}
+    const head=document.createElement('p');head.textContent=`Not resumed${resumeOutcome.auto?' at startup':''} (${ids.length}):`;
+    const ul=document.createElement('ul');
+    for(const id of ids){
+      const s=sessions.find(x=>x.id===id),r=refusals.get(id),li=document.createElement('li');li.dataset.refused=id;
+      const name=document.createElement('strong');name.textContent=s.display_name||s.label;li.append(name,document.createTextNode(` · ${r.reason} `));
+      const act=refusalAction(s,r);if(act)li.append(act);ul.append(li);
+    }
+    box.replaceChildren(head,ul);
+  }
   function render(){
-    renderResume();renderTabs();
+    renderOutcome();renderResume();renderTabs();
     const roster=$('live-roster');roster.replaceChildren();
     for(const s of sessions.filter(s=>!$('live-filter').value||s.provider===$('live-filter').value)){
       const button=document.createElement('button');button.type='button';button.className='live-session';button.dataset.session=s.id;button.setAttribute('aria-pressed',String(selected===s.id));
@@ -198,7 +259,7 @@
   // One roster read at a time; a caller that arrives meanwhile waits for the read already running.
   let inflight=null;
   function refresh(){return inflight||(inflight=refreshNow().finally(()=>{inflight=null;}));}
-  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=(savedTabs??sessions.filter(active).map(s=>s.id)).filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();}catch(e){notice(String(e));}finally{refreshing=false;}}
+  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=[...new Set([...(savedTabs??sessions.filter(active).map(s=>s.id)),...tabs])].filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();}catch(e){notice(String(e));}finally{refreshing=false;}}
   function terminalTheme(){
     const css=getComputedStyle(document.documentElement),color=name=>css.getPropertyValue(name).trim();
     return {background:color('--bg'),foreground:color('--text'),cursor:color('--accent'),black:color('--surface'),red:color('--red'),green:color('--green'),yellow:color('--yellow'),blue:color('--accent'),magenta:color('--magenta'),cyan:color('--cyan'),white:color('--text'),brightBlack:color('--muted'),brightRed:color('--red'),brightGreen:color('--green'),brightYellow:color('--yellow'),brightBlue:color('--accent'),brightMagenta:color('--purple'),brightCyan:color('--cyan'),brightWhite:color('--text')};
@@ -245,7 +306,13 @@
   }
   $('live-provider').onchange=showTool;
   $('live-filter').onchange=()=>{render();AppPrefs.remember({live_provider_filter:$('live-filter').value});};
-  $('live-probe').onclick=async()=>{const provider=$('live-provider').value;try{const tool=await invoke('live_probe',{provider});tools.set(provider,tool);changedTools.delete(provider);showTool();inspected=true;await refresh();}catch(e){notice(String(e));}};
+  $('live-probe').onclick=async()=>{const provider=$('live-provider').value;try{const tool=await invoke('live_probe',{provider});tools.set(provider,tool);changedTools.delete(provider);
+    // A CLI refusal is dropped only when the session would now pass: the inspected CLI matches its saved one, or the
+    // saved record may follow an inspected update (Settings › General). Otherwise it shows what the start will answer.
+    const follow=!!AppPrefs.current?.follow_cli_updates;
+    for(const [id,r] of [...refusals]){const s=sessions.find(x=>x.id===id);if(r.kind!=='cli'||s?.provider!==provider)continue;
+      if(follow||(s.executable===tool.executable&&s.version===tool.version))refusals.delete(id);else refusals.set(id,{reason:REGISTER_AGAIN,kind:'register'});}
+    showTool();inspected=true;await refresh();}catch(e){notice(String(e));}};
   $('live-forget').onclick=async()=>{const provider=$('live-provider').value;try{await invoke('live_forget_tool',{provider});tools.delete(provider);changedTools.delete(provider);showTool();notice(`${providerName(provider)}: the remembered inspection is deleted. Inspect it again before starting.`);}catch(e){notice(String(e));}};
   $('live-create').onsubmit=async event=>{event.preventDefault();if(busy)return;busy=true;mutation++;try{const s=await invoke('live_create',{provider:$('live-provider').value,label:$('live-label').value,projectDir:$('live-directory').value});selected=s.id;await refresh();notice('Project registered. Start explicitly after reviewing the directory and CLI above.');}catch(e){notice(String(e));}finally{busy=false;render();}};
   // Changes in the selected session's repository: files changed now and commits since the app started or resumed the session. Read-only git on the Rust side.
@@ -356,6 +423,27 @@
   $('live-tab-add').onchange=()=>{const id=$('live-tab-add').value;if(okId(id))select(id);};
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakePoll();});
   wakePoll=()=>{const s=current(),t=s&&terminals.get(`${s.id}:${s.generation}`);if(t)t.quiet=0;if(sleeper)sleeper();};
-  loadTools();
+  // Optional resume at startup (Settings › General, off by default). Runs once per app start, after the remembered CLI inspections
+  // are restored, and only when nothing runs yet. It resumes the sessions that were running when the app last closed: interrupted
+  // ones (crash, reboot) and ones the app itself stopped while closing (exit_info CLOSED). Sessions the person stopped, or that
+  // ended by themselves, stay stopped. Each close clears the marks of earlier ones and turns an interruption not resumed in that
+  // run into a plain stop (sessions store), so only the last close counts. A refusal is listed and never retried.
+  const autoCandidate=s=>s.status==='interrupted'||(s.status==='stopped'&&s.exit_info===CLOSED&&!!s.provider_session_id);
+  async function autoResume(){
+    if(autoDone)return;autoDone=true;
+    // Decided on the first page load of this app start, whatever the setting is then: a later reload (a bundle import that
+    // turns the setting on) never resumes in the middle of a run. If sessionStorage cannot be read or written, this load is
+    // treated as already resumed: no automatic resume rather than one on every reload.
+    let first=false;try{const seen=sessionStorage.getItem(AUTOKEY);sessionStorage.setItem(AUTOKEY,'1');first=!seen;}catch{}
+    if(!first)return;
+    const p=await AppPrefs.ready.catch(()=>null);if(!p?.settings?.resume_on_start)return;
+    await toolsReady;
+    let list;try{list=await invoke('live_snapshot');}catch(e){notice(`Resume at startup skipped: ${String(e)}`);return;}
+    if(list.some(s=>['running','launching','bootstrapping'].includes(s.status))){notice('Resume at startup skipped: sessions are already running in this app.');return;}
+    const todo=list.filter(autoCandidate);if(!todo.length)return;
+    while(busy)await new Promise(r=>setTimeout(r,250));
+    sessions=sessions.length?sessions:list;await resumeSessions(todo,2000,true);
+  }
+  toolsReady=loadTools();autoResume();
   (async function loop(){for(;;){const ms=(await pollTerminal().catch(()=>500))||120;await new Promise(r=>{sleeper=r;setTimeout(r,ms);});}})();
 })();

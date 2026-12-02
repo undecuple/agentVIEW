@@ -9,6 +9,9 @@ pub struct LiveState {
     usage: Arc<Mutex<Option<agent_app_sessions::UsageView>>>,
     cancel: Arc<AtomicBool>,
     closing: Arc<AtomicBool>,
+    /// Set once a close has stopped the sessions. The deferred close then closes the window again, and that second request
+    /// passes through without running the shutdown a second time.
+    closed: Arc<AtomicBool>,
 }
 #[derive(Serialize)]
 pub struct ToolInfo { provider: Provider, executable: String, version: String, remembered: bool }
@@ -328,15 +331,16 @@ pub fn shutdown(state:&LiveState)->Result<(),String>{
 }
 /// Close never blocks the UI waiting for a bootstrap/inspection operation.
 pub fn close_workspace(window:&tauri::Window,state:&LiveState)->bool{
+    if state.closed.load(Ordering::Acquire){return true;}
     state.closing.store(true,Ordering::Release);state.cancel.store(true,Ordering::Release);
     match state.manager.try_lock(){
-        Ok(mut guard)=>{let result=guard.as_mut().map_or(Ok(()),SessionManager::shutdown);if result.is_ok(){true}else{state.closing.store(false,Ordering::Release);state.cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Close failed; inspect session storage");false}},
+        Ok(mut guard)=>{let result=guard.as_mut().map_or(Ok(()),SessionManager::shutdown);if result.is_ok(){state.closed.store(true,Ordering::Release);true}else{state.closing.store(false,Ordering::Release);state.cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Close failed; inspect session storage");false}},
         Err(std::sync::TryLockError::WouldBlock)=>{
             let _=window.set_title("agentVIEW · Cancelling session startup before closing");
-            let shared=Arc::clone(&state.manager);let closing=Arc::clone(&state.closing);let cancel=Arc::clone(&state.cancel);let window=window.clone();
+            let shared=Arc::clone(&state.manager);let closing=Arc::clone(&state.closing);let cancel=Arc::clone(&state.cancel);let closed=Arc::clone(&state.closed);let window=window.clone();
             tauri::async_runtime::spawn_blocking(move||{
                 let result=shared.lock().map_err(|_| "Session lock failed".to_string()).and_then(|mut guard|guard.as_mut().map_or(Ok(()),SessionManager::shutdown));
-                if result.is_ok(){let _=window.close();}else{closing.store(false,Ordering::Release);cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Unable to close; inspect session storage");}
+                if result.is_ok(){closed.store(true,Ordering::Release);let _=window.close();}else{closing.store(false,Ordering::Release);cancel.store(false,Ordering::Release);let _=window.set_title("agentVIEW · Unable to close; inspect session storage");}
             });false
         },
         Err(_)=>{let _=window.set_title("agentVIEW · Session lock failed; close prevented");false},

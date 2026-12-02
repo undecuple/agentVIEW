@@ -85,7 +85,7 @@
   }
   $('bundle-export').onclick=async()=>{try{const f=await invoke('bundle_export');bs(`Bundle saved in the exports folder: ${f.name}`);await bundles();$('bundle-pick').value=f.name;$('bundle-pick').onchange();}catch(e){bs(String(e));}};
   $('bundle-pick').onchange=()=>{$('bundle-preview').disabled=!$('bundle-pick').value;$('bundle-import').disabled=true;};
-  $('bundle-preview').onclick=async()=>{try{const s=await invoke('bundle_preview',{name:$('bundle-pick').value});bs(`Valid bundle from app ${s.app_version}: ${s.pages} page(s) on ${s.shelves} shelf(s); preferences included (theme ${s.theme}). Nothing has been imported yet.`);$('bundle-import').disabled=false;}catch(e){bs(String(e));$('bundle-import').disabled=true;}};
+  $('bundle-preview').onclick=async()=>{try{const s=await invoke('bundle_preview',{name:$('bundle-pick').value});bs(`Valid bundle from app ${s.app_version}: ${s.pages} page(s) on ${s.shelves} shelf(s); preferences included (theme ${s.theme}).${s.resume_on_start_kept==null?'':` Resume on start: kept as ${s.resume_on_start_kept?'on':'off'}.`} Nothing has been imported yet.`);$('bundle-import').disabled=false;}catch(e){bs(String(e));$('bundle-import').disabled=true;}};
   $('bundle-import').onclick=async()=>{try{const r=await invoke('bundle_import',{name:$('bundle-pick').value,includeSettings:$('bundle-settings').checked});bs(`Imported ${r.pages_added} page(s)${r.pages_renamed?` (${r.pages_renamed} renamed with "(imported)")`:''}${r.settings_applied?'; preferences replaced':'; preferences unchanged'}.`);$('bundle-import').disabled=true;refresh();if(r.settings_applied)location.reload();}catch(e){bs(String(e));}};
   AppNav.onShow('settings',bundles);
   bundles();

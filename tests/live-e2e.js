@@ -201,6 +201,61 @@
     AppNav.navigate('board');await until(()=>row(c)&&row(c).dataset.state!=='needs_you'&&$('nc-board').hidden,'the badge clears once nothing waits');
     $('show-live').click();
   }
+  // Resume all keeps each refusal: Codex is not inspected (forgotten above), so it is refused with that reason on its tab and in the
+  // "Not resumed" list, with an Inspect action; Claude resumes. Nothing is typed into either session.
+  async function refusedResumeChecks(){
+    const before=await snapshot(),cx=before.find(s=>s.provider==='codex'),cl=before.find(s=>s.provider==='claude');
+    await until(()=>!$('live-resume').hidden&&$('live-resume-all')&&!$('live-resume-all').disabled,'resume panel offers Resume all');
+    $('live-resume-all').click();await until(()=>/Confirm: resume all 2/.test($('live-resume-all').textContent),'Resume all asks for a second click');
+    $('live-resume-all').click();
+    await until(()=>/Resumed 1 session; 1 not resumed/.test($('live-notice').textContent),'Resume all reports resumed and not resumed');
+    const now=await snapshot();
+    assert(now.find(s=>s.id===cl.id).status==='running'&&now.find(s=>s.id===cx.id).status==='interrupted','Resume all starts what it can and leaves the refused one alone');
+    const item=$('live-resume-result').querySelector(`[data-refused="${cx.id}"]`);
+    assert(!$('live-resume-result').hidden&&/Not resumed \(1\)/.test($('live-resume-result').textContent)&&item&&/Codex CLI has not been inspected/.test(item.textContent),'the Not resumed list keeps the refusal text');
+    const mark=$('live-tabs').querySelector(`[data-tab="${cx.id}"] .live-tab-refused`);
+    assert(mark&&/^Not resumed: Codex CLI has not been inspected/.test(mark.title),'the refused session\'s tab carries a marker with the reason');
+    assert(!$('live-tabs').querySelector(`[data-tab="${cl.id}"] .live-tab-refused`),'the resumed session has no marker');
+    const act=item.querySelector('[data-refusal-action=cli]');assert(act&&act.textContent==='Inspect','a CLI refusal offers Inspect');
+    act.click();await until(()=>!$('live-register').disabled&&$('live-tool').textContent.toLowerCase().includes('synthetic codex'),'Inspect from the Not resumed list inspects again');
+    await until(()=>$('live-resume-result').hidden&&!$('live-tabs').querySelector('.live-tab-refused'),'inspecting again clears that refusal');
+    const s=(await snapshot()).find(x=>x.id===cl.id);await until(async()=>(await output(s)).includes('FIXTURE READY'),'resumed by Resume all');
+    assert(!(await output(s)).includes('ACK'),'Resume all typed nothing into the session');
+    await invoke('live_stop',{id:s.id,generation:s.generation});
+    await until(async()=>(await snapshot()).find(x=>x.id===cl.id).status==='stopped','stopped again for the per-session checks');
+  }
+  // Third run with "Resume sessions when the app starts" on: the session the app stopped while closing resumes by itself, the one
+  // stopped by hand stays stopped, and nothing is typed into either.
+  async function autoResumeChecks(){
+    const all=await snapshot(),cl=all.find(s=>s.provider==='claude'),cx=all.find(s=>s.provider==='codex');
+    assert((await invoke('app_settings_snapshot')).settings.resume_on_start,'the setting persisted across the restart');
+    await until(async()=>(await snapshot()).find(s=>s.id===cl.id).status==='running','the session the app closed resumes at startup');
+    await until(()=>/Resumed at startup 1 session; 3 not resumed/.test($('live-notice').textContent),'the result line says what was resumed');
+    const s=(await snapshot()).find(x=>x.id===cl.id);await until(async()=>(await output(s)).includes('FIXTURE READY'),'auto-resumed terminal ready');
+    assert((await output(s)).includes('MODE --resume'),'resumed by exact saved ID');
+    assert(!(await output(s)).includes('ACK'),'nothing was typed into the resumed session');
+    const x=(await snapshot()).find(v=>v.id===cx.id);
+    assert(x.status==='stopped'&&!x.exit_info,'the session stopped by hand stays stopped');
+    // The stale entries (an older close mark, an older interruption) have an outdated launch recipe: refused with that reason and
+    // Register again, never started. Inspect would not help, so it is not offered.
+    const stale=(await snapshot()).filter(v=>/^Stale /.test(v.label)),noId=stale.find(v=>v.label==='Stale no id');
+    assert(stale.length===3&&stale.every(v=>v.status!=='running'),'stale entries were not started');
+    for(const v of stale.filter(v=>v!==noId)){const li=$('live-resume-result').querySelector(`[data-refused="${v.id}"]`);
+      assert(li&&/register a new session/.test(li.textContent)&&li.querySelector('[data-refusal-action=register]')?.textContent==='Register again'&&!li.querySelector('[data-refusal-action=cli]'),'a changed recipe is listed with Register again, not Inspect');}
+    assert(/Not resumed at startup \(3\)/.test($('live-resume-result').textContent),'only the refused stale entries are listed');
+    // Register again fills in Provider & project setup with that entry's name and saved folder; nothing is registered by itself.
+    const marked=stale.find(v=>v.label==='Stale marked'),count=(await snapshot()).length;
+    $('live-resume-result').querySelector(`[data-refused="${marked.id}"] [data-refusal-action=register]`).click();
+    assert($('live-setup').open&&$('live-provider').value==='codex'&&$('live-label').value==='Stale marked'&&$('live-directory').value===marked.project_dir,'Register again fills in the name and saved folder');
+    assert((await snapshot()).length===count,'Register again registers nothing by itself');
+    // A missing saved ID is an identity question: Open session selects that session; Inspect or Register again are not offered.
+    const li=$('live-resume-result').querySelector(`[data-refused="${noId.id}"]`);
+    assert(li&&/Saved session ID is missing/.test(li.textContent)&&!li.querySelector('[data-refusal-action=cli],[data-refusal-action=register]'),'a missing saved ID is listed with its reason');
+    li.querySelector('[data-refusal-action=identity]').click();
+    await until(()=>$('live-name').textContent===(noId.display_name||noId.label)&&$('live-roster').querySelector(`[data-session="${noId.id}"][aria-pressed=true]`),'Open session selects the refused session');
+    assert($('live-start').disabled,'its own Resume stays disabled until the identity is reviewed');
+    report('phase','live-autoresume');
+  }
   try{
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
     if(TEST_LAYOUT){const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:TEST_THEME},p.revision);await until(()=>document.documentElement.dataset.theme===TEST_THEME,'Niri fixture theme applied');}
@@ -214,11 +269,13 @@
       await until(()=>!$('live-register').disabled&&$('live-tool').textContent.toLowerCase().includes(`synthetic ${provider}`),'probe provider fixture');
     }
     if(TEST_PHASE!=='first')report('check','remembered inspection restored for both providers');
+    if(TEST_PHASE==='autoresume'){await autoResumeChecks();await new Promise(r=>setTimeout(r,1000));report('result','pass');return;}
     if(TEST_PHASE!=='first'){
       // Forget deletes the stored inspection: the page asks for Inspect again, and a new Inspect restores the tool.
       $('live-provider').value='codex';$('live-provider').dispatchEvent(new Event('change'));$('live-forget').click();
       await until(()=>$('live-tool').textContent.includes('has not been inspected')&&$('live-forget').hidden&&$('live-register').disabled,'forget asks for Inspect again');
-      $('live-probe').click();await until(()=>!$('live-register').disabled&&$('live-tool').textContent.toLowerCase().includes('synthetic codex'),'inspect again after forget');
+      assert(!(await invoke('app_settings_snapshot')).settings.resume_on_start&&(await snapshot()).every(s=>s.status==='interrupted'),'resume at startup is off by default: nothing was resumed');
+      await refusedResumeChecks();
       report('check','forget deletes the remembered inspection; Inspect restores it');
     }
     let sessions=await snapshot();
@@ -441,6 +498,11 @@
       }
       $('open-docs').click();
       await until(()=>new Promise(resolve=>{const script=document.createElement('script');script.src='/__workspace-docs-status.js';script.onload=()=>{script.remove();resolve(window.__docsDenied);};document.head.append(script);}),'document window denies session commands');
+      { // Leave Claude running: closing the app now marks it "closed with the app" for the third run; Codex stays stopped by hand.
+        const c=(await snapshot()).find(x=>x.provider==='claude');await invoke('live_start',{id:c.id});
+        await until(async()=>(await snapshot()).find(x=>x.id===c.id).status==='running','claude left running for the close');
+        await AppPrefs.patch({resume_on_start:true});assert((await invoke('app_settings_snapshot')).settings.resume_on_start,'resume at startup turned on for the next run');
+      }
       report('phase','live-restart-preview');
     }
     await new Promise(r=>setTimeout(r,TEST_LAYOUT?16000:2000));
