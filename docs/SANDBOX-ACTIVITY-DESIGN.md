@@ -1,6 +1,10 @@
 # Sandbox and activity management proposal
 
-Status: requested design/backlog, not implemented.
+Status: requested design/backlog. Some pieces now exist: live Claude/Codex session
+adapters, an in-memory session timeline, stop-all, branch and folder change
+reports per session, and local token counts with optional Claude plan-limit
+readings. The denied-action audit, sandbox profile controls, job locking and
+budget enforcement are still proposals.
 The release-workflow work does not change Bubblewrap profiles or host permissions.
 Live session adapters are a prerequisite for reliable runtime observations.
 
@@ -63,15 +67,15 @@ those checks is not sufficient.
 
 ## Other suggested priorities
 
-1. **Pause/stop all:** stop new work promptly, preserve queues and show exactly
+1. **Pause/stop all** (stop-all exists; pause does not): stop new work promptly, preserve queues and show exactly
    which app-owned processes are paused, stopping or still active.
 2. **Approval inbox:** show the command/diff, affected paths, requester, reason and
    current permission scope before a person decides. Preserve provider controls.
-3. **Project/worktree ownership:** show branch and working directory, surface
+3. **Project/worktree ownership** (branch and folder reports exist; job locks do not): show branch and working directory, surface
    conflicting owners, and prevent accidental concurrent edits through job locks.
 4. **Recovery and export:** transactional backups, schema-version checks, replay
    of interrupted work, and a redaction preview before exporting activity.
-5. **Measured budgets:** separate token receipts, subscription telemetry and API
+5. **Measured budgets** (local token counts and Claude plan-limit readings exist; no enforcement): separate token receipts, subscription telemetry and API
    spend; label stale/unknown figures and configurable pause thresholds clearly.
 
 ## Acceptance for the first sandbox slice

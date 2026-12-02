@@ -23,9 +23,11 @@ provider credentials and app state are never cached.
 
 ## Version tags create drafts
 
-After a maintainer authorizes a version tag, a push matching `v*` starts the same
-build. The tag must match the versions in all three Rust package manifests and
-the Tauri configuration, and point to a commit contained in `main`. A mismatched,
+After a maintainer authorizes a version tag, a push matching `v[0-9]*` starts the
+same build. The tag must be `v` plus a semantic version that matches all four Rust
+package manifests (`core`, `workspace`, `sessions`, `src-tauri`) and the Tauri
+configuration, and point to a commit contained in `main`. The native package
+version in `flake.nix` is not part of this check; keep it in step by hand. A mismatched,
 unrelated, dirty or unexpected source revision is refused.
 
 Only that tag-push path enables a separate job with contents write permission.
@@ -40,7 +42,9 @@ is created just by adding or merging this workflow.
 ## Current limits
 
 AppImages are unsigned and need host WebKitGTK 4.1, GTK 3 and glibc 2.34 or newer.
-Smoke tests use extract-and-run; FUSE and Wayland remain unverified. The preview
+Release smoke tests use extract-and-run under X11. A separate, isolated native
+Wayland check runs in the Niri harness; its past results are in the
+[Niri guide](NIRI.md). FUSE is not covered by either. The preview
 simulated agents are opt-in. Dependency audit/deny remain separate unfinished
 checks. `scripts/release.py` has adversarial tests for tag validation, main
 ancestry, manual-run refusal, checksum/provenance tampering and release reuse.
