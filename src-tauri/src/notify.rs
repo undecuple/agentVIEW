@@ -233,12 +233,21 @@ fn hook_messages(path: Result<std::path::PathBuf, String>, label: &str, offset: 
     for s in super::hooksignal::read_new(&path, off) {
         let Some(what) = super::hooksignal::waiting_text(&s.kind) else { continue };
         if seen.insert((s.session.clone(), s.kind.clone()), Instant::now()).is_some() { continue; }
-        let name = acts.iter().find(|a| !s.cwd.is_empty() && a.project == s.cwd).map(|a| clean_name(&a.display_name))
+        let name = hook_session(acts, &s).map(|a| clean_name(&a.display_name))
             .unwrap_or_else(|| clean_name(s.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("a session")));
         let note = if s.message.is_empty() { String::new() } else { format!(": \"{}\"", s.message.chars().take(140).collect::<String>()) };
         out.push(("waiting", format!("agentVIEW: {name} ({label}) {what}{note}")));
     }
     out
+}
+
+/// The registered session a hook line belongs to: by the provider's own session id first; otherwise by the full project
+/// folder, and only when exactly one registered session uses that folder. (A folder name alone never matches.)
+fn hook_session<'a>(acts: &'a [Activity], s: &super::hooksignal::Signal) -> Option<&'a Activity> {
+    if let Some(a) = acts.iter().find(|a| a.native_id.as_deref() == Some(s.session.as_str()) || a.id == s.session) { return Some(a); }
+    if s.cwd.is_empty() { return None; }
+    let mut same = acts.iter().filter(|a| a.project_dir == s.cwd);
+    match (same.next(), same.next()) { (Some(a), None) => Some(a), _ => None }
 }
 
 pub fn start_monitor(app: tauri::AppHandle) {
@@ -344,7 +353,7 @@ mod tests {
     use super::*;
     use agent_app_sessions::Provider;
     fn act(id: &str, running: bool, idle: Option<u64>, status: &str, exit: Option<&str>) -> Activity {
-        Activity { id: id.into(), display_name: format!("Agent {id}"), label: String::new(), project: String::new(), provider: Provider::Claude, status: status.into(), running,
+        Activity { id: id.into(), display_name: format!("Agent {id}"), label: String::new(), project: String::new(), project_dir: String::new(), native_id: None, provider: Provider::Claude, status: status.into(), running,
             output_total: 0, input_total: 0, idle_ms: idle, action: None, action_at: None, exit_info: exit.map(String::from), exit_at: None }
     }
     #[test] fn idle_notifies_once_and_rearms() {
@@ -374,6 +383,28 @@ mod tests {
         assert_eq!(timeline_events(&mut prev, &[act("a", false, None, "exited", Some("exit 1"))], true)[0].2, "stopped with exit 1");
         assert_eq!(timeline_events(&mut prev, &[act("a", true, Some(0), "running", None)], true)[0].2, "started");
         assert_eq!(timeline_events(&mut prev, &[act("a", false, None, "exited", Some("exit 0"))], true)[0].2, "finished (exit 0)");
+    }
+    #[test] fn hook_lines_match_the_session_id_then_the_full_folder() {
+        let mut a = act("app-a", true, Some(0), "running", None); a.project = "proj".into(); a.project_dir = "/w/one/proj".into(); a.native_id = Some("conv-a".into());
+        let mut b = act("app-b", true, Some(0), "running", None); b.project = "proj".into(); b.project_dir = "/w/two/proj".into(); b.native_id = Some("conv-b".into());
+        let acts = vec![a, b];
+        let sig = |session: &str, cwd: &str| super::super::hooksignal::Signal { t: 1, session: session.into(), cwd: cwd.into(), kind: "permission_prompt".into(), message: String::new() };
+        // The old comparison (folder name against a full path) never matched; same-named folders must not be confused.
+        assert_eq!(hook_session(&acts, &sig("conv-b", "/w/one/proj")).unwrap().id, "app-b", "the session id wins over the folder");
+        assert_eq!(hook_session(&acts, &sig("other", "/w/two/proj")).unwrap().id, "app-b", "one session in that exact folder");
+        assert!(hook_session(&acts, &sig("other", "proj")).is_none(), "a bare folder name is not a match");
+        assert!(hook_session(&acts, &sig("other", "")).is_none());
+        let mut c = acts[1].clone(); c.id = "app-c".into(); c.native_id = None;
+        let shared = vec![acts[1].clone(), c];
+        assert!(hook_session(&shared, &sig("other", "/w/two/proj")).is_none(), "two sessions share the folder: no guess");
+        // End to end through the hook file: the message names the matched session.
+        let d = tempfile::tempdir().unwrap(); let p = d.path().join("s.jsonl");
+        std::fs::write(&p, "").unwrap();
+        let (mut off, mut seen) = (None, HashMap::new());
+        assert!(hook_messages(Ok(p.clone()), "Claude Code", &mut off, &mut seen, &acts).is_empty());
+        std::fs::write(&p, "{\"t\":5,\"s\":\"conv-a\",\"c\":\"/w/one/proj\",\"k\":\"permission_prompt\",\"m\":\"\"}\n").unwrap();
+        let m = hook_messages(Ok(p), "Claude Code", &mut off, &mut seen, &acts);
+        assert_eq!(m.len(), 1); assert!(m[0].1.contains("Agent app-a"), "{}", m[0].1);
     }
     #[test] fn names_are_cleaned() { assert_eq!(clean_name("a\nb\u{7}c"), "abc"); assert_eq!(clean_name(&"x".repeat(200)).len(), 80); }
 }

@@ -1,12 +1,17 @@
 //! Read-only overview data per registered session: process state, terminal byte counters, idle time and, for
 //! Claude Code, the NAME of the latest tool it used (never prompts, arguments or output). Nothing here starts,
 //! writes to or signals a process, and any problem with the provider's log simply leaves the action empty.
-use super::{sys, Provider, Result, SessionManager, UsageRoots};
+//!
+//! Lock relief: [`SessionManager::probes`] runs under the session manager lock and only copies what it needs (one exit
+//! check, one roster query, one query for the bound Codex log paths when a Codex session runs, handles to the terminal
+//! buffers, the log location). Terminal tails and provider logs are read afterwards from the [`Probe`], outside that
+//! lock, so a terminal read never waits behind them.
+use super::transcript_tail::{TailCache, TailSummary, TranscriptRef};
+use super::{codex, Provider, Result, Ring, SessionInfo, SessionManager, UsageRoots};
 use serde::Serialize;
-use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
-
-const TAIL_BYTES: u64 = 256 * 1024;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Activity {
@@ -14,6 +19,10 @@ pub struct Activity {
     pub display_name: String,
     pub label: String,
     pub project: String,
+    /// Full project folder (the same value `live_snapshot` shows), so signals can be matched exactly.
+    pub project_dir: String,
+    /// The provider's own conversation id (what Claude Code calls `session_id`).
+    pub native_id: Option<String>,
     pub provider: Provider,
     pub status: String,
     pub running: bool,
@@ -28,56 +37,118 @@ pub struct Activity {
 }
 
 /// Latest tool name in the tail of a Claude Code session log. Names are limited to a short safe alphabet.
-pub(crate) fn latest_tool(tail: &str) -> Option<(String, Option<String>)> {
-    for line in tail.lines().rev() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        let Some(items) = value.pointer("/message/content").and_then(|c| c.as_array()) else { continue };
-        for item in items.iter().rev() {
-            if item.get("type").and_then(|v| v.as_str()) != Some("tool_use") { continue; }
-            let Some(name) = item.get("name").and_then(|v| v.as_str()) else { continue };
-            if name.is_empty() || name.len() > 48 || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')) { continue; }
-            let at = value.get("timestamp").and_then(|v| v.as_str()).filter(|s| s.len() <= 40 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | 'T' | 'Z' | '.' | '+'))).map(String::from);
-            return Some((name.to_string(), at));
+#[cfg(test)]
+pub(crate) fn latest_tool(tail: &str) -> Option<(String, Option<String>)> { super::transcript_tail::latest_tool(tail) }
+
+/// What was copied under the manager lock for one session. Reading through it never takes that lock.
+pub struct Probe {
+    pub info: SessionInfo,
+    pub running: bool,
+    pub input_total: u64,
+    ring: Option<Arc<Mutex<Ring>>>,
+    transcript: Option<TranscriptRef>,
+}
+
+impl Probe {
+    /// Terminal bytes produced so far and milliseconds since the last output (locks only this session's buffer).
+    pub fn output(&self) -> (u64, Option<u64>) {
+        self.ring.as_ref().and_then(|r| r.lock().ok().map(|r| (r.start + r.bytes.len() as u64, r.last_output.map(|t| t.elapsed().as_millis() as u64)))).unwrap_or((0, None))
+    }
+    /// The last `max` bytes of this launch's terminal output (empty when it never ran in this app run).
+    pub fn pty_tail(&self, max: usize) -> Vec<u8> {
+        let Some(ring) = &self.ring else { return Vec::new() };
+        let Ok(ring) = ring.lock() else { return Vec::new() };
+        let skip = ring.bytes.len().saturating_sub(max);
+        ring.bytes.iter().skip(skip).copied().collect()
+    }
+    /// The provider log summary, read from the byte offset where the last look stopped.
+    pub fn transcript(&self, cache: &mut TailCache) -> Option<TailSummary> {
+        cache.read(&self.info.id, self.transcript.as_ref()?)
+    }
+    pub fn activity(&self, cache: &mut TailCache) -> Activity {
+        let (output_total, idle_ms) = self.output();
+        let s = &self.info;
+        let (action, action_at) = if s.provider == Provider::Claude && self.running {
+            self.transcript(cache).and_then(|t| t.latest_tool).unzip()
+        } else { (None, None) };
+        Activity {
+            project: std::path::Path::new(&s.project_dir).file_name().and_then(|n| n.to_str()).unwrap_or("").chars().filter(|c| !c.is_control()).take(60).collect(),
+            project_dir: s.project_dir.clone(), native_id: s.provider_session_id.clone(),
+            id: s.id.clone(), display_name: s.display_name.clone(), label: s.label.clone(), provider: s.provider, status: s.status.clone(), running: self.running,
+            output_total, input_total: self.input_total, idle_ms, action, action_at: action_at.flatten(), exit_info: s.exit_info.clone(), exit_at: s.exit_at.clone(),
         }
     }
-    None
+}
+
+/// Activity for a whole roster, outside the manager lock. The cache drops sessions that are gone.
+pub fn activities(probes: &[Probe], cache: &mut TailCache) -> Vec<Activity> {
+    cache.retain(&probes.iter().map(|p| p.info.id.as_str()).collect::<Vec<_>>());
+    probes.iter().map(|p| p.activity(cache)).collect()
 }
 
 impl SessionManager {
-    pub fn activity(&mut self, roots: &UsageRoots) -> Result<Vec<Activity>> {
-        self.refresh()?;
+    /// Under the manager lock: notice exited processes once, read the roster once (plus the bound Codex
+    /// paths in one query when a Codex session runs), and copy handles. No file is read here.
+    pub fn probes(&mut self, roots: &UsageRoots) -> Result<Vec<Probe>> {
         let roster = self.list()?;
+        let is_live = |s: &SessionInfo| self.running.get(&s.id).is_some_and(|r| r.child.is_some());
+        let codex_paths = if roster.iter().any(|s| s.provider == Provider::Codex && is_live(s)) { self.codex_paths() } else { HashMap::new() };
         let mut out = Vec::with_capacity(roster.len());
         for s in roster {
-            let (running, output_total, input_total, idle_ms) = match self.running.get(&s.id) {
-                Some(run) => {
-                    let (end, idle) = run.ring.lock().map(|r| (r.start + r.bytes.len() as u64, r.last_output.map(|t| t.elapsed().as_millis() as u64))).unwrap_or((0, None));
-                    (run.child.is_some(), end, run.input_bytes, idle)
-                }
-                None => (false, 0, 0, None),
-            };
-            let (action, action_at) = if s.provider == Provider::Claude && running { self.claude_action(&s, roots).unzip() } else { (None, None) };
-            out.push(Activity {
-                project: std::path::Path::new(&s.project_dir).file_name().and_then(|n| n.to_str()).unwrap_or("").chars().filter(|c| !c.is_control()).take(60).collect(),
-                id: s.id, display_name: s.display_name, label: s.label, provider: s.provider, status: s.status, running,
-                output_total, input_total, idle_ms, action, action_at: action_at.flatten(), exit_info: s.exit_info, exit_at: s.exit_at,
-            });
+            let run = self.running.get(&s.id);
+            let running = run.is_some_and(|r| r.child.is_some());
+            let transcript = if running { transcript_ref(&s, roots, codex_paths.get(&s.id).map(String::as_str)) } else { None };
+            out.push(Probe { running, input_total: run.map_or(0, |r| r.input_bytes), ring: run.map(|r| Arc::clone(&r.ring)), transcript, info: s });
         }
         Ok(out)
     }
-
-    fn claude_action(&self, s: &super::SessionInfo, roots: &UsageRoots) -> Option<(String, Option<String>)> {
-        let (root, relative) = self.usage_location(s, roots).ok()?;
-        let mut file = sys::usage_file(&root, &relative).ok()?;
-        let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.uid() != sys::uid() || meta.mode() & 0o022 != 0 || meta.nlink() != 1 { return None; }
-        let len = meta.len();
-        let from = len.saturating_sub(TAIL_BYTES);
-        file.seek(SeekFrom::Start(from)).ok()?;
-        let mut bytes = Vec::with_capacity((len - from) as usize);
-        file.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
-        let text = String::from_utf8_lossy(&bytes);
-        let text = if from > 0 { text.split_once('\n').map(|x| x.1).unwrap_or("") } else { &text };
-        latest_tool(text)
+    /// Roster plus activity in one call (tests and callers that already hold the lock briefly). Prefer `probes`.
+    pub fn activity(&mut self, roots: &UsageRoots) -> Result<Vec<Activity>> {
+        let probes = self.probes(roots)?;
+        Ok(activities(&probes, &mut TailCache::default()))
     }
+    /// Every bound Codex rollout path, in one query (only when a Codex session runs). A missing table reads as none.
+    fn codex_paths(&self) -> HashMap<String, String> {
+        let Ok(mut st) = self.connection.prepare("SELECT app_session_id,path FROM usage_sources") else { return HashMap::new() };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+}
+
+/// Where the provider log is expected. Claude's is derived from the folder and id; Codex's was bound at bootstrap and
+/// comes from the roster-wide `codex_paths` query. No IO: the root is checked (canonical, no symlinks) when the log is
+/// read, outside the lock.
+fn transcript_ref(s: &SessionInfo, roots: &UsageRoots, codex_path: Option<&str>) -> Option<TranscriptRef> {
+    let (root, relative) = locate(s, roots, codex_path, false).ok()?;
+    Some(TranscriptRef { provider: s.provider, root, relative })
+}
+
+/// The provider log of a session, without touching the file system. Codex needs the path bound when its identity was created.
+/// `check_root` also resolves the root on disk (usage refresh); the tail reader does that itself, off the lock.
+pub(crate) fn locate(session: &SessionInfo, roots: &UsageRoots, codex_path: Option<&str>, check_root: bool) -> std::result::Result<(PathBuf, PathBuf), &'static str> {
+    if !session.attempted { return Err("not_started"); }
+    let native = session.provider_session_id.as_deref().ok_or("not_started")?;
+    codex::validate_uuid(native).map_err(|_| "identity_mismatch")?;
+    let root = match session.provider { Provider::Claude => &roots.claude, Provider::Codex => &roots.codex }.as_ref().ok_or("missing")?;
+    if !root.is_absolute() || (check_root && std::fs::canonicalize(root).map_err(|_| "missing")? != *root) { return Err("unsupported"); }
+    let relative = match session.provider {
+        Provider::Claude => {
+            if std::env::var_os("CLAUDE_CODE_PROJECT_DIR_NAME").is_some() { return Err("unsupported"); }
+            let slug: String = session.project_dir.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+            if slug.len() > 200 { return Err("unsupported"); }
+            PathBuf::from("projects").join(slug).join(format!("{native}.jsonl"))
+        }
+        Provider::Codex => {
+            let path = PathBuf::from(codex_path.ok_or("source_not_bound")?);
+            let relative = path.strip_prefix(root).map_err(|_| "identity_mismatch")?.to_path_buf();
+            let parts: Vec<_> = relative.components().collect();
+            if parts.len() != 5 || parts.iter().any(|c| !matches!(c, std::path::Component::Normal(_)))
+                || !relative.starts_with("sessions") || !path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&format!("-{native}.jsonl"))) {
+                return Err("identity_mismatch");
+            }
+            let date = format!("{}-{}-{}", parts[1].as_os_str().to_string_lossy(), parts[2].as_os_str().to_string_lossy(), parts[3].as_os_str().to_string_lossy());
+            chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|_| "identity_mismatch")?;
+            relative
+        }
+    };
+    Ok((root.clone(), relative))
 }

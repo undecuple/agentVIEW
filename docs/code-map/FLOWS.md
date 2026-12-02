@@ -78,12 +78,16 @@ sequenceDiagram
   participant L as live.rs
   participant SM as SessionManager
   UI->>L: live_activity and usage_snapshot every 2 s while visible
-  L->>SM: activity(roots)
-  SM->>SM: per session: state, output and input byte totals, idle time
-  SM->>SM: Claude only: tail of the session record, name of the latest tool
-  SM-->>UI: Activity list
+  L->>SM: probes(roots), under the manager lock
+  SM->>SM: one exit check, one roster query (plus one Codex log-path query); copy each session's buffer handle and log location
+  SM-->>L: probes (the lock is released here)
+  L->>L: per session: output and input byte totals, idle time
+  L->>L: Claude only: bytes appended to the session record since the last look (byte-offset cache, starts over on a new inode or a shorter file), name of the latest tool
+  L-->>UI: Activity list
   UI->>UI: derive rates, attention queue, summary tiles
 ```
+
+`live_states` uses the same probes and cache and adds the terminal tail: a permission or question menu drawn by Claude Code or Codex that nothing was drawn after is `needs_you`; a finished turn with a quiet terminal is `idle`; no terminal output and no log growth for 20 minutes is `stuck`; hook lines count only when matched by `session_id` and nothing moved since. Anything unclear is `working`. `live_read` does not refresh the roster or query SQLite while the same launch runs. The Live page refreshes its roster every 5 s; only the visible terminal polls faster.
 
 The attention queue flags sessions that ended with a non-zero exit or a signal, were interrupted, have unknown bootstrap, or are running with no output for over 10 minutes. "Stop all running" asks for a second click and then calls `live_stop_all`.
 

@@ -158,32 +158,10 @@ impl SessionManager {
         }self.usage_snapshot()
     }
     pub(crate) fn usage_location(&self,session:&SessionInfo,roots:&UsageRoots)->Result<(PathBuf,PathBuf)>{
-        if !session.attempted{return Err("not_started".into());}
-        let native=session.provider_session_id.as_deref().ok_or("not_started")?;
-        codex::validate_uuid(native).map_err(|_|"identity_mismatch")?;
-        let root=match session.provider{Provider::Claude=>&roots.claude,Provider::Codex=>&roots.codex}.as_ref().ok_or("missing")?;
-        if !root.is_absolute() || fs::canonicalize(root).map_err(|_|"missing")?!=*root{return Err("unsupported".into());}
-        let relative=match session.provider{
-            Provider::Claude=>{
-                if std::env::var_os("CLAUDE_CODE_PROJECT_DIR_NAME").is_some(){return Err("unsupported".into());}
-                let slug:String=session.project_dir.chars().map(|c|if c.is_ascii_alphanumeric(){c}else{'-'}).collect();
-                if slug.len()>200{return Err("unsupported".into());}
-                PathBuf::from("projects").join(slug).join(format!("{native}.jsonl"))
-            },
-            Provider::Codex=>{
-                let path:Option<String>=sql(self.connection.query_row("SELECT path FROM usage_sources WHERE app_session_id=?1",[&session.id],|r|r.get(0)).optional())?;
-                let path=PathBuf::from(path.ok_or("source_not_bound")?);
-                let relative=path.strip_prefix(root).map_err(|_|"identity_mismatch")?.to_path_buf();
-                let parts:Vec<_>=relative.components().collect();
-                if parts.len()!=5 || parts.iter().any(|c|!matches!(c,std::path::Component::Normal(_)))
-                    || !relative.starts_with("sessions") || !path.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.starts_with("rollout-")&&n.ends_with(&format!("-{native}.jsonl"))) {
-                    return Err("identity_mismatch".into());
-                }
-                let date=format!("{}-{}-{}",parts[1].as_os_str().to_string_lossy(),parts[2].as_os_str().to_string_lossy(),parts[3].as_os_str().to_string_lossy());
-                chrono::NaiveDate::parse_from_str(&date,"%Y-%m-%d").map_err(|_|"identity_mismatch")?;
-                relative
-            }
-        };Ok((root.clone(),relative))
+        let codex_path:Option<String>=if session.provider==Provider::Codex&&session.attempted&&session.provider_session_id.is_some(){
+            sql(self.connection.query_row("SELECT path FROM usage_sources WHERE app_session_id=?1",[&session.id],|r|r.get(0)).optional())?
+        }else{None};
+        crate::activity::locate(session,roots,codex_path.as_deref(),true).map_err(String::from)
     }
 }
 fn source(provider:Provider)->&'static str{match provider{Provider::Claude=>"claude_jsonl_v1",Provider::Codex=>"codex_rollout_v1"}}
