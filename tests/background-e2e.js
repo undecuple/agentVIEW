@@ -12,7 +12,7 @@
   const shown=()=>new Promise(resolve=>{const s=document.createElement('script');s.src='/__workspace-bg-status.js?'+Math.random();s.onload=()=>{s.remove();resolve(window.__bgShown);};s.onerror=()=>{s.remove();resolve(0);};document.head.append(s);});
   try{
     await until(()=>typeof AppNav!=='undefined'&&typeof AppPrefs!=='undefined'&&document.readyState==='complete','page scripts');
-    await AppPrefs.ready;AppNav.navigate('live');
+    await AppPrefs.ready;AppNav.navigate('sessions');
     await invoke('live_probe',{provider:'claude'});
     const created=await invoke('live_create',{provider:'claude',label:'background Claude',projectDir:`${PROJECT_ROOT}/alpha`});
     const s=await invoke('live_start',{id:created.id});

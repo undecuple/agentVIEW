@@ -16,7 +16,7 @@
     show();
   }
   for (const b of document.querySelectorAll('[data-welcome]')) b.onclick = () => go(b.dataset.welcome);
-  $('welcome-skip').onclick = () => go('sessions');
+  $('welcome-skip').onclick = () => go('board');
   window.AppWelcome = { show, firstRun };
   (AppPrefs.ready || Promise.resolve()).then(firstRun);
 })();

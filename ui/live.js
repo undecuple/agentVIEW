@@ -10,6 +10,7 @@
   const active=s=>s&&s.status==='running';
   // Opt-in resume after a restart: lists sessions that are interrupted, or stopped with a saved conversation, and resumes only the ones a person confirms, by exact saved ID. Nothing is resent.
   let resumeAll=false,armedFocus=false;
+  const resumable=s=>s.status==='interrupted'||((s.status==='stopped'||s.status==='exited')&&!!s.provider_session_id);
   // Follow: which conversation each Claude session really continues (after /resume inside the CLI). The app checks the project's
   // transcript folder at most every 30 s per session (the page asks every 5 s and gets the saved answer in between); it switches only an unambiguous running session, and otherwise only shows the newer one.
   let follows=new Map(),followSig='';
@@ -77,7 +78,7 @@
     add.value='';add.disabled=!closed.length;add.title=closed.length?'Open a session in a new tab':'Every registered session has a tab';
   }
   function renderResume(){
-    const box=$('live-resume'),list=sessions.filter(s=>s.status==='interrupted'||((s.status==='stopped'||s.status==='exited')&&s.provider_session_id));
+    const box=$('live-resume'),list=sessions.filter(resumable);
     box.hidden=!list.length;if(!list.length){resumeAll=false;return;}
     const head=document.createElement('p');head.textContent=`${list.length} saved session${list.length===1?' is':'s are'} not running. You can pick up where ${list.length===1?'it':'each'} left off. Nothing was restarted or resent. Each one resumes its saved conversation in its own folder, with your usual permission mode (${[...new Set(list.map(s=>s.provider==='claude'?'claude --resume':'codex resume'))].join(' and ')}).`;
     const row=document.createElement('div');row.className='inline-form';
@@ -178,8 +179,26 @@
     });
     return t;
   }
-  function select(id,focusTab){selected=id;openTab(id);notice('');render();const s=current();if(s){const t=terminal(s);$('live-tabs').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});if(focusTab)$('live-tabs').querySelector('[aria-selected=true]')?.focus();else{t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}}}
-  async function refresh(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=(savedTabs??sessions.filter(active).map(s=>s.id)).filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();}catch(e){notice(String(e));}finally{refreshing=false;}}
+  // A key that opened a session from another page (Enter on a Board row, Ctrl+Shift+J) may still be held down. Until that
+  // key's keyup the focus stays on the session's tab, never the terminal, and every repeat of it is dropped, so a held key
+  // cannot reach the CLI as input (a repeated Enter would answer a waiting permission menu). The keyup then moves the
+  // focus into the terminal, unless the person has moved the focus to another control on the Sessions page meanwhile. A
+  // window blur ends the hold and leaves the focus where it is.
+  let held=null,heldFocus=false;
+  function hold(code){held=typeof code==='string'&&code?code:null;heldFocus=false;}
+  window.addEventListener('keydown',ev=>{if(held&&(ev.repeat||ev.code===held)){ev.preventDefault();ev.stopImmediatePropagation();}},true);
+  window.addEventListener('keyup',ev=>{
+    if(!held||ev.code!==held)return;held=null;if(!heldFocus)return;heldFocus=false;
+    const s=current(),tab=$('live-tabs').querySelector('[aria-selected=true]');
+    const a=document.activeElement;
+    if(s&&!$('live').hidden&&(!a||a===tab||a===document.body||!$('live').contains(a))){const t=terminal(s);t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}
+  },true);
+  window.addEventListener('blur',()=>{held=null;heldFocus=false;});
+  function select(id,focusTab){selected=id;openTab(id);notice('');render();const s=current();if(s){const t=terminal(s);$('live-tabs').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});if(focusTab||held){heldFocus=!focusTab&&!!held;$('live-tabs').querySelector('[aria-selected=true]')?.focus();}else{t.term.focus();t.host.scrollIntoView({block:'nearest',inline:'nearest'});}}}
+  // One roster read at a time; a caller that arrives meanwhile waits for the read already running.
+  let inflight=null;
+  function refresh(){return inflight||(inflight=refreshNow().finally(()=>{inflight=null;}));}
+  async function refreshNow(){if(refreshing)return;refreshing=true;const epoch=mutation;try{const next=await invoke('live_snapshot');if(epoch!==mutation)return;const sig=JSON.stringify(next);const same=sig===rosterSig;rosterSig=sig;sessions=next;if(!tabsLoaded){tabsLoaded=true;tabs=(savedTabs??sessions.filter(active).map(s=>s.id)).filter(id=>sessions.some(s=>s.id===id));if(!selected)selected=tabs[0]??sessions[0]?.id??null;render();}else if(!same)render();}catch(e){notice(String(e));}finally{refreshing=false;}}
   function terminalTheme(){
     const css=getComputedStyle(document.documentElement),color=name=>css.getPropertyValue(name).trim();
     return {background:color('--bg'),foreground:color('--text'),cursor:color('--accent'),black:color('--surface'),red:color('--red'),green:color('--green'),yellow:color('--yellow'),blue:color('--accent'),magenta:color('--magenta'),cyan:color('--cyan'),white:color('--text'),brightBlack:color('--muted'),brightRed:color('--red'),brightGreen:color('--green'),brightYellow:color('--yellow'),brightBlue:color('--accent'),brightMagenta:color('--purple'),brightCyan:color('--cyan'),brightWhite:color('--text')};
@@ -205,6 +224,16 @@
     for(const t of list){if(t.changed)changedTools.set(t.provider,t);else{tools.set(t.provider,t);changedTools.delete(t.provider);}}
     showTool();}catch{}}
   window.addEventListener('agentview:navigate',e=>{if(e.detail==='sessions'){inspected=true;loadTools();refresh().then(checkFollow);render();}});
+  // The Board opens a session's tab through these. They only select a tab or arm the existing Resume all button (it still
+  // asks for its confirming click); nothing is started, typed or sent from here.
+  // `resumable` is the Resume panel's own filter; the Board uses it to offer Resume all exactly when this page would.
+  window.AppLive={
+    resumable,
+    // `key` is the KeyboardEvent.code that opened it, if any: the terminal gets the focus only after that key's keyup.
+    hold,
+    async open(id,key){if(key)hold(key);if(!okId(id))return false;AppNav.navigate('sessions');await refresh();if(!sessions.some(s=>s.id===id))return false;select(id);return true;},
+    async resumeAll(){AppNav.navigate('sessions');await refresh();render();const b=$('live-resume-all');if(!b)return;if(!resumeAll&&!b.disabled)b.click();else b.focus();},
+  };
   function showTool(){
     const provider=$('live-provider').value,tool=tools.get(provider);
     $('live-probe').textContent=`Inspect ${providerName(provider)} CLI`;
