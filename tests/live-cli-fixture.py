@@ -114,8 +114,15 @@ print(f'\033[38;5;211mSYNTHETIC {provider.upper()} CLI {sid}\033[0m',flush=True)
 print(f'PROJECT {Path.cwd().name} MODE {mode} RESTORED {len(saved["turns"])}',flush=True)
 print('<script>window.terminalPwned=1</script>\033]52;c;Tk9UX0FfU0VDUkVU\007',flush=True)
 print('FIXTURE READY',flush=True)
+received=0
 for line in sys.stdin:
     line=line.rstrip('\r\n')
+    if line.startswith('/fixture-lines '):
+        # How many lines the CLI read before this one, so a test can prove nothing reached it in between.
+        print(f'LINES {line[15:]} {received}',flush=True)
+        received+=1
+        continue
+    received+=1
     if line in ('/fixture-usage-hide','/fixture-usage-restore'):
         path=usage_path(sid);hidden=path.with_suffix('.hidden')
         if line.endswith('-hide'):path.rename(hidden)
@@ -126,6 +133,16 @@ for line in sys.stdin:
         # Like /resume inside the real CLI: the process now writes a different top-level transcript in the same folder.
         sid=str(uuid.uuid4());saved['id']=sid;state.write_text(json.dumps(saved));write_usage(sid,measured=True)
         print('RESUMED OTHER '+sid,flush=True)
+        continue
+    if line=='/fixture-ask':
+        # A permission menu as Claude Code draws it, after the log records the tool call it asks about (for the Board).
+        usage_path(sid).parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        with usage_path(sid).open('a') as log:
+            log.write(json.dumps({'type':'assistant','sessionId':sid,'cwd':str(Path.cwd()),'message':{'id':'fixture-ask','role':'assistant','content':[{'type':'tool_use','name':'Edit'}]}})+'\n')
+        print(' Do you want to make this edit to fixture.txt?\r\n \u276f 1. Yes\r\n   2. No, and tell Claude what to do differently (esc)',flush=True)
+        continue
+    if line=='/fixture-answered':
+        print('ANSWERED\r\n ? for shortcuts',flush=True)
         continue
     if line.startswith('/size '):
         rows,cols,_,_=struct.unpack('HHHH',fcntl.ioctl(0,termios.TIOCGWINSZ,b'\0'*8))

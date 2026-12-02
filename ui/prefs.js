@@ -52,19 +52,19 @@
     // Runs fn every time `page` is shown, however it was opened (sidebar, keyboard, startup page, a link). Adding the same fn twice is ignored.
     onShow(page,fn){const set=(shown[page]||=new Set());if(set.has(fn))return;set.add(fn);window.addEventListener('agentview:navigate',e=>{if(e.detail===page)fn();});},
     setCount(name,n){const el=document.getElementById('nc-'+name);if(!el)return;const v=Number.isSafeInteger(n)&&n>0?n:0;el.textContent=String(v);el.hidden=!v;},navigate(page){
-    if(!['agents','welcome','sessions','overview','flow','docs','notes','cc','git','review','usage','settings'].includes(page))return;
+    if(!['board','agents','welcome','sessions','overview','flow','docs','notes','cc','git','review','usage','settings'].includes(page))return;
     if(page==='agents'&&document.body.dataset.demo!=='true')page='sessions';
-    for(const [id,key] of [['deck','agents'],['live','sessions'],['overview','overview'],['flow','flow'],['welcome','welcome'],['docs','docs'],['notes','notes'],['cc','cc'],['git','git'],['review','review'],['usage','usage'],['settings','settings']])document.getElementById(id).hidden=page!==key;
+    for(const [id,key] of [['home','board'],['deck','agents'],['live','sessions'],['overview','overview'],['flow','flow'],['welcome','welcome'],['docs','docs'],['notes','notes'],['cc','cc'],['git','git'],['review','review'],['usage','usage'],['settings','settings']])document.getElementById(id).hidden=page!==key;
     for(const selector of ['.page-heading','.summary','.demo-note'])document.querySelector(selector).hidden=page!=='agents';
-    document.querySelector('.topbar strong').textContent={agents:'Agents',sessions:'Sessions',overview:'All agents',flow:'Flow',welcome:'Welcome',docs:'Documents',notes:'Notes',cc:'Claude config',git:'Git',review:'Pre-PR review',usage:'Usage',settings:'Settings'}[page];
-    document.querySelector('.demo-pill').textContent={agents:'SIMULATED DEMO',sessions:'LOCAL CLI SESSIONS',overview:'LOCAL OBSERVATIONS',flow:'PROCESS STATUS',welcome:'GET STARTED',docs:'READ-ONLY DOCUMENTS',notes:'APP-OWNED NOTES',cc:'READ-ONLY',git:'READ-ONLY GIT',review:'MANUAL REVIEW',usage:'LOCAL USAGE RECORDS',settings:'APP PREFERENCES'}[page];
-    for(const [id,key] of [['show-agents','agents'],['show-live','sessions'],['show-overview','overview'],['show-flow','flow'],['show-docs','docs'],['show-notes','notes'],['show-cc','cc'],['show-git','git'],['show-review','review'],['show-usage','usage'],['show-settings','settings']]){
+    document.querySelector('.topbar strong').textContent={board:'Board',agents:'Agents',sessions:'Sessions',overview:'All agents',flow:'Flow',welcome:'Welcome',docs:'Documents',notes:'Notes',cc:'Claude config',git:'Git',review:'Pre-PR review',usage:'Usage',settings:'Settings'}[page];
+    document.querySelector('.demo-pill').textContent={board:'WHO NEEDS YOU',agents:'SIMULATED DEMO',sessions:'LOCAL CLI SESSIONS',overview:'LOCAL OBSERVATIONS',flow:'PROCESS STATUS',welcome:'GET STARTED',docs:'READ-ONLY DOCUMENTS',notes:'APP-OWNED NOTES',cc:'READ-ONLY',git:'READ-ONLY GIT',review:'MANUAL REVIEW',usage:'LOCAL USAGE RECORDS',settings:'APP PREFERENCES'}[page];
+    for(const [id,key] of [['show-board','board'],['show-agents','agents'],['show-live','sessions'],['show-overview','overview'],['show-flow','flow'],['show-docs','docs'],['show-notes','notes'],['show-cc','cc'],['show-git','git'],['show-review','review'],['show-usage','usage'],['show-settings','settings']]){
       const button=document.getElementById(id);button.classList.toggle('active',page===key);if(page===key)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
     }
     document.body.dataset.page=page;document.scrollingElement.scrollTop=0;
     window.dispatchEvent(new CustomEvent('agentview:navigate',{detail:page}));
   }};
-  for(const [id,page] of [['show-agents','agents'],['show-live','sessions'],['show-overview','overview'],['show-flow','flow'],['show-docs','docs'],['show-notes','notes'],['show-cc','cc'],['show-git','git'],['show-review','review'],['show-usage','usage'],['show-settings','settings'],['back-demo','agents'],['close-usage','agents']])document.getElementById(id).onclick=()=>AppNav.navigate(page);
+  for(const [id,page] of [['show-board','board'],['show-agents','agents'],['show-live','sessions'],['show-overview','overview'],['show-flow','flow'],['show-docs','docs'],['show-notes','notes'],['show-cc','cc'],['show-git','git'],['show-review','review'],['show-usage','usage'],['show-settings','settings'],['back-demo','agents'],['close-usage','agents']])document.getElementById(id).onclick=()=>AppNav.navigate(page);
   media.addEventListener('change',appearance);
   AppPrefs.ready=Promise.all([loaded,dom]).then(([next])=>accept(next)).catch(()=>{banner('Preferences could not be loaded. Built-in defaults are in use.');return null;});
   // Register after other deferred scripts have attached their preference listeners.
@@ -85,11 +85,11 @@
   window.addEventListener('DOMContentLoaded',()=>{apply();document.getElementById('rail-toggle').onclick=()=>{pref=isOn()?'expanded':'collapsed';try{localStorage.setItem(key,pref);}catch{}apply();};narrow.addEventListener('change',apply);});
 })();
 
-;(()=>{ // Keyboard: Alt+1..9 opens the nth sidebar page, Alt+0 Settings; Esc closes the open section or leaves the field. Not inside a terminal.
+;(()=>{ // Keyboard: Alt+1..9 opens the nth sidebar page (the Board, first in the sidebar, is not counted, so the digits keep the pages they had), Alt+0 Settings; Esc closes the open section or leaves the field. Not inside a terminal.
   document.addEventListener('keydown',e=>{
     if(e.target.closest&&e.target.closest('.xterm,#live-terminal'))return;
     if(e.altKey&&!e.ctrlKey&&!e.metaKey&&/^[1-9]$/.test(e.key)){
-      const items=[...document.querySelectorAll('.rail .nav-item')].filter(b=>b.tagName==='BUTTON'&&!b.hidden&&b.offsetParent!==null);
+      const items=[...document.querySelectorAll('.rail .nav-item')].filter(b=>b.tagName==='BUTTON'&&b.id!=='show-board'&&!b.hidden&&b.offsetParent!==null);
       const b=items[Number(e.key)-1];if(b){e.preventDefault();b.click();}
     }else if(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key==='0'){e.preventDefault();AppNav.navigate('settings');
     }else if(e.key==='Escape'&&!e.altKey&&!e.ctrlKey&&!e.metaKey){

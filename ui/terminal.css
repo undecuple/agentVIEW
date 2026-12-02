@@ -93,3 +93,28 @@
 :root[data-theme] .live-tab[aria-selected=true] .dot{outline:1px solid var(--on-primary,var(--bg))}
 .live-tab-add{flex:0 0 auto;width:auto;min-width:44px;max-width:220px;margin-left:4px;border-radius:0;font-family:var(--mono)}
 @media (forced-colors:active){.live-tab[aria-selected=true]{outline:2px solid Highlight}}
+
+/* Board: one 28 px row per session (27 px cell plus its 1 px rule); the state is a dot plus a word. Amber is only for "needs you", red for stuck and
+   can't start, green for working, hollow dim dots for idle and stopped. The accent (the app's primary) only marks focus. */
+.home-bar{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 0;font-size:12px;color:var(--text)}
+:root[data-theme] .home-bar button{min-height:24px;padding:2px 8px;font-size:12px}
+.home-help{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help;margin-left:auto}
+.home-help:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+#home-empty{margin:4px 0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#home-table{table-layout:fixed;width:100%;font-size:12px}
+#home-table th{padding:0 8px;height:24px;text-align:left}
+#home-table th:nth-child(1){width:16ch}#home-table th:nth-child(2){width:24%}#home-table th:nth-child(3){width:7ch}
+:root[data-theme] .home-row td{height:27px;padding:0 8px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+:root[data-theme] .home-row{cursor:pointer}
+:root[data-theme] .home-row:hover td{background:var(--surface)}
+:root[data-theme] .home-row:focus{outline:1px solid var(--primary,var(--accent));outline-offset:-1px}
+.home-dot{display:inline-block;width:1em}
+.home-row[data-state=needs_you] .home-state,.home-count[data-state=needs_you]{color:var(--yellow)}
+.home-row[data-state=stuck] .home-state,.home-row[data-state=refused] .home-state{color:var(--red)}
+.home-row[data-state=working] .home-state,.home-count[data-state=working]{color:var(--green)}
+.home-row[data-state=idle] .home-state,.home-row[data-state=stopped] .home-state,.home-count[data-state=stopped]{color:var(--muted)}
+.home-row[data-state=stopped] .home-dot{opacity:.7}
+.home-line,.home-idle{color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.home-row[data-state=needs_you] .home-dot{animation:home-pulse .6s ease-out 1}}
+@keyframes home-pulse{50%{opacity:.25}}
+@media (forced-colors:active){:root[data-theme] .home-row:focus{outline:2px solid Highlight}}

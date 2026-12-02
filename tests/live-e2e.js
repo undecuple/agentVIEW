@@ -125,6 +125,82 @@
     report('capture','usage-daily');await new Promise(r=>setTimeout(r,1400));
     $('show-live').click();
   }
+  // Board (home): fixture sessions, waiting first, the n key, and Ctrl+Shift+J left to the CLI inside a terminal.
+  async function boardChecks(sessions){
+    const c=sessions.find(s=>s.provider==='claude'),x=sessions.find(s=>s.provider==='codex');
+    const row=s=>$('home-body').querySelector(`tr[data-id="${s.id}"]`),onLive=s=>!$('live').hidden&&$('live-identity').textContent.includes(s.id);
+    const ta=()=>$('live-terminal').querySelector('.terminal-instance:not([hidden]) textarea');
+    const cur=(await snapshot()).find(s=>s.id===c.id);
+    await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-ask\r'});
+    await until(async()=>(await invoke('live_states')).find(s=>s.id===c.id)?.state==='needs_you','a permission menu on screen reads as NEEDS YOU');
+    AppNav.navigate('board');
+    await until(()=>row(c)&&row(x)&&row(c).dataset.state==='needs_you','the Board renders both fixture sessions');
+    assert($('home-body').children[0]===row(c)&&row(c).children[0].textContent==='● needs you'&&row(x).dataset.state!=='needs_you','the session that needs you is the first row');
+    assert(/^1 need you · [0-2] working · 0 stopped$/.test($('home-counts').textContent),'the header counts need you, working and stopped');
+    assert($('home-counts').querySelector('[data-state=needs_you]')?.textContent==='1'&&Math.round(row(c).getBoundingClientRect().height)===28,'header counts carry their state colour and rows are 28 px');
+    assert($('nc-board').textContent==='1'&&!$('nc-board').hidden,'the Board badge counts NEEDS YOU only');
+    assert(row(c).children[3].textContent.length>1&&[...row(c).children[3].textContent].length<=80&&row(c).title.includes('permission prompt'),'last line and reason are shown');
+    assert(document.documentElement.scrollWidth<=window.innerWidth+1,'the Board does not widen the page');
+    // Every shipped theme: needs you is the amber token, working the green one, the focus outline the accent; rows stay 28 px.
+    {const before=(await invoke('app_settings_snapshot')).settings.theme;
+     for(const theme of ['dark','light','papercolor-light','papercolor-dark']){
+       const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme},p.revision);await until(()=>document.documentElement.dataset.theme===theme,`theme ${theme} applied`);
+       const css=getComputedStyle(document.documentElement),rgb=v=>{const d=document.createElement('i');d.style.color=v;document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c;};
+       row(c).focus();const st=getComputedStyle(row(c).children[0]),o=getComputedStyle(row(c));
+       // :focus only matches while the test window itself has focus, which the narrow run does not always get.
+       assert(st.color===rgb(css.getPropertyValue('--yellow').trim())&&(!row(c).matches(':focus')||o.outlineColor===rgb(css.getPropertyValue('--accent').trim())),`Board in ${theme}: amber needs you, accent focus outline`);
+       const td=row(c).children[0],h=row(c).getBoundingClientRect().height;
+       assert(Math.round(h)===28&&td.scrollWidth<=td.clientWidth&&document.documentElement.scrollWidth<=window.innerWidth+1,`Board in ${theme}: 28 px rows (${Math.round(h)}), state word not cut (${td.scrollWidth}/${td.clientWidth}), page not widened`);
+       report('capture',`board-${theme}`);await new Promise(r=>setTimeout(r,900));}
+     const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:before},p.revision);row(c).blur();}
+    const kept=row(c);await new Promise(r=>setTimeout(r,5600));assert(row(c)===kept&&$('home-body').children.length===2,'rows are patched in place between reads');
+    // live_states may leave the last line out (it is meant to keep it for needs you only): that row shows a dim dash.
+    {const real=AppIPC.invoke;AppIPC.invoke=async(cmd,a)=>{const r=await real(cmd,a);return cmd==='live_states'&&Array.isArray(r)?r.map(s=>s.state==='needs_you'?s:{...s,last_line_redacted:null}):r;};
+     try{await until(()=>row(x).children[3].textContent==='—','a row without a last line shows a dash');}finally{AppIPC.invoke=real;}
+     const d=document.createElement('i');d.style.color='var(--muted)';document.body.append(d);const muted=getComputedStyle(d).color;d.remove();
+     assert(getComputedStyle(row(x).children[3]).color===muted&&row(c).children[3].textContent!=='—','the dash is dim and the waiting row keeps its line');}
+    document.activeElement?.blur?.();
+    document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'n',bubbles:true,cancelable:true}));
+    assert(document.activeElement===row(c),'n moves the focus to the next session that needs you');
+    // Enter held down on a row: its repeats and the handoff send nothing to the CLI waiting on its menu, the focus stays
+    // off the terminal until the keyup, and the fixture PTY receives no byte (no echo, no new line read).
+    {const sleep=ms=>new Promise(r=>setTimeout(r,ms)),inTerm=()=>!!document.activeElement?.closest?.('.xterm,#live-terminal');
+     const lines=async()=>{const nonce=`lines-${Date.now()}`;await invoke('live_write',{id:cur.id,generation:cur.generation,data:`/fixture-lines ${nonce}\r`});let m;
+       await until(async()=>(m=(await output(cur)).match(new RegExp(`LINES ${nonce} ([0-9]+)`))),'fixture line count');return +m[1];};
+     const n0=await lines(),before=await output(cur),real=AppIPC.invoke;let writes=0;
+     AppIPC.invoke=(cmd,a)=>{if(cmd==='live_write')writes++;return real(cmd,a);};
+     try{
+       const key=(type,repeat)=>new KeyboardEvent(type,{key:'Enter',code:'Enter',repeat,bubbles:true,cancelable:true});
+       row(c).dispatchEvent(key('keydown',false));
+       const t0=Date.now();let repeats=0;
+       while(Date.now()-t0<1500||!onLive(c)){
+         if(Date.now()-t0>20000)throw Error('timeout Enter on a Board row opens its terminal tab');
+         (document.activeElement||document.body).dispatchEvent(key('keydown',true));repeats++;
+         assert(!inTerm(),'while Enter is held the focus stays off the terminal');await sleep(33);}
+       // A repeat that lands on the terminal's own input is dropped as well.
+       ta().dispatchEvent(key('keydown',true));ta().dispatchEvent(key('keydown',false));
+       const a=document.activeElement;assert(onLive(c)&&!inTerm(),`Enter on a Board row opens its tab; ${repeats} held repeats kept the focus off the terminal (on ${a?.id||a?.dataset?.tab||a?.tagName})`);
+       (document.activeElement||document.body).dispatchEvent(key('keyup',false));
+       assert(document.activeElement===ta(),'the Enter keyup hands the focus to the terminal');
+       await sleep(1200);
+       assert(writes===0,`no input was sent while Enter was held (${writes} writes)`);
+       assert(await output(cur)===before,'the fixture PTY echoed nothing during the handoff');
+     }finally{AppIPC.invoke=real;}
+     assert(await lines()===n0+1,'the fixture PTY read no line during the handoff');}
+    // The line counts scrolled the menu away; draw it again so a session still needs you for Ctrl+Shift+J below.
+    await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-ask\r'});
+    await until(async()=>(await invoke('live_states')).find(s=>s.id===c.id)?.state==='needs_you','the menu needs you again');
+    await select(x);ta().focus();
+    const inside=new KeyboardEvent('keydown',{key:'J',code:'KeyJ',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true});ta().dispatchEvent(inside);
+    await new Promise(r=>setTimeout(r,800));assert(onLive(x),'Ctrl+Shift+J inside the terminal does not switch sessions');
+    AppNav.navigate('notes');
+    document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'J',code:'KeyJ',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+    await until(()=>onLive(c),'Ctrl+Shift+J outside a terminal opens the next session that needs you');
+    await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-answered\r'});
+    await until(async()=>(await invoke('live_states')).every(s=>s.state!=='needs_you'),'an answered menu no longer needs you');
+    AppNav.navigate('board');await until(()=>row(c)&&row(c).dataset.state!=='needs_you'&&$('nc-board').hidden,'the badge clears once nothing waits');
+    $('show-live').click();
+  }
   try{
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
     if(TEST_LAYOUT){const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:TEST_THEME},p.revision);await until(()=>document.documentElement.dataset.theme===TEST_THEME,'Niri fixture theme applied');}
@@ -276,7 +352,7 @@
       {const st=await invoke('live_states');const ok=['needs_you','working','idle','stuck','stopped','refused'];
         assert(st.length===2&&st.every(x=>sessions.some(s=>s.id===x.id)&&ok.includes(x.state)&&Number.isInteger(x.since)&&typeof x.reason==='string'&&(x.state==='needs_you'?(x.last_line_redacted==null||[...x.last_line_redacted].length<=80):x.last_line_redacted==null)),'live_states reports every session with a known state and terminal text only for needs_you');
         assert(st.every(x=>x.state!=='needs_you'&&x.state!=='stopped'),'running fixtures that show no menu are never reported as needing you');}
-      if(!TEST_LAYOUT){await tabChecks(sessions);await usageChecks();await terminalPreferenceChecks(sessions);}
+      if(!TEST_LAYOUT){await tabChecks(sessions);await usageChecks();await terminalPreferenceChecks(sessions);await boardChecks(sessions);}
       await select(sessions.find(s=>s.provider==='codex'));
       if(!TEST_LAYOUT){$('live-quick').open=true;document.scrollingElement.scrollTop=0;}
       report('phase','live-first-preview');
@@ -291,6 +367,13 @@
         assert(!$('live-resume-all').disabled,'resume all works for one or more');
         report('check','resume panel shown for '+intr.length);
       }
+      AppNav.navigate('board');
+      await until(()=>sessions.every(s=>$('home-body').querySelector(`tr[data-id="${s.id}"]`)?.dataset.state==='stopped'),'the Board lists saved sessions as stopped after a restart');
+      assert(/^0 need you · 0 working · 2 stopped$/.test($('home-counts').textContent),'Board header after a restart');
+      assert($('home-resume').hidden===!intr.length,'the Board offers Resume all exactly when the Sessions page does');
+      if(intr.length){assert($('home-resume').textContent===`Resume all (${intr.length})`,'the Board offers Resume all with its count');$('home-resume').click();
+        await until(()=>!$('live').hidden&&/^Confirm: resume all/.test($('live-resume-all')?.textContent||''),'Resume all on the Board opens Sessions with its confirming click armed');}
+      else $('show-live').click();
       for(const saved of sessions){
         await select(saved);await until(()=>!$('live-start').disabled,'resume enabled');assert($('live-start').textContent.includes('Resume'),'explicit resume action');
         const rb=document.querySelector(`[data-resume="${saved.id}"]`);if(rb)rb.click();else $('live-start').click();

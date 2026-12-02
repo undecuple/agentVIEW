@@ -28,7 +28,7 @@ fn absent_settings_are_defaults_without_autowrite_and_unicode_roundtrips_after_r
 
 #[test]
 fn every_startup_page_choice_is_accepted(){
-    for page in ["agents","sessions","overview","flow","usage","notes","docs","settings"]{
+    for page in ["board","agents","sessions","overview","flow","usage","notes","docs","settings"]{
         let mut s=AppSettings::default();s.default_page=page.into();assert!(s.validate().is_ok(),"{page}");
     }
     let mut s=AppSettings::default();s.default_page="git".into();assert!(s.validate().is_err());

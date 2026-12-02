@@ -47,7 +47,7 @@ fn default_close_behavior()->String{"stop".into()}
 fn default_follow_cli()->bool{true}
 impl Default for AppSettings {
     fn default()->Self{Self{
-        theme:"dark".into(),ui_scale_percent:100,density:"comfortable".into(),default_page:"sessions".into(),preferred_provider:"claude".into(),
+        theme:"dark".into(),ui_scale_percent:100,density:"comfortable".into(),default_page:"board".into(),preferred_provider:"claude".into(),
         remember_filters:false,demo_mode:false,close_behavior:default_close_behavior(),follow_cli_updates:true,hierarchy_provider:String::new(),hierarchy_project:"Agent App".into(),hierarchy_status:String::new(),hierarchy_view:"tree".into(),
         live_provider_filter:String::new(),usage_provider:String::new(),usage_period:"all".into(),terminal_font_size:13,terminal_cursor_blink:true,
         terminal_scrollback:2000,usage_refresh_seconds:0,quick_prompts:vec![
@@ -105,7 +105,7 @@ impl AppSettings {
     pub fn validate(&self)->Result<()>{
         let one_of=|s:&str,allowed:&[&str]|allowed.contains(&s);
         if !one_of(&self.theme,&["dark","light","system","papercolor-light","papercolor-dark"])||!(80..=150).contains(&self.ui_scale_percent)
-            ||!one_of(&self.density,&["comfortable","compact"])||!one_of(&self.default_page,&["agents","sessions","overview","flow","usage","notes","docs","settings"])
+            ||!one_of(&self.density,&["comfortable","compact"])||!one_of(&self.default_page,&["board","agents","sessions","overview","flow","usage","notes","docs","settings"])
             ||!one_of(&self.preferred_provider,&["claude","codex"])||!one_of(&self.close_behavior,&["stop","background"])||!one_of(&self.hierarchy_provider,&["","claude","codex"])
             ||!one_of(&self.hierarchy_project,&["","Agent App","Documentation"])||!one_of(&self.hierarchy_status,&["","idle","busy","paused"])
             ||!one_of(&self.hierarchy_view,&["tree","project"])||!one_of(&self.live_provider_filter,&["","claude","codex"])

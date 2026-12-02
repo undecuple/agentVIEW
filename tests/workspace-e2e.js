@@ -7,6 +7,10 @@
   const snap=()=>invoke('workspace_snapshot',{agentId:'codex-app-coord'});
   try {
     await until(()=>document.body.dataset.ready==='true'&&document.body.dataset.preferencesReady==='true','workspace ready');
+    // The Board is the startup page (the one-time welcome may open over it on a first run with nothing set up).
+    assert(document.body.dataset.page==='board'||document.body.dataset.page==='welcome','the Board is the home page');
+    await AppWelcome.firstRun();AppNav.navigate('board');assert(!$('home').hidden&&$('show-board').getAttribute('aria-current')==='page','the Board opens from its sidebar entry');
+    await until(()=>!$('home-empty').hidden&&$('home-empty').textContent==='No sessions yet — + New session on the Live page','an empty Board is one line');
     await AppPrefs.patch({demo_mode:true});await until(()=>document.body.dataset.demo==='true','demo workspace enabled for this test');AppNav.navigate('agents');
     if(TEST_NARROW)assert(window.innerWidth<=800,'narrow viewport exercised');
     assert($('show-docs').getClientRects().length>0&&$('show-usage').getClientRects().length>0,'documents and usage navigation remain visible');
@@ -22,6 +26,8 @@
       const gitNote=$('git-note').textContent;
       AppNav.navigate('cc');await until(()=>$('cc-projects').textContent!=='—','Claude config loads when opened without a click');
       AppNav.navigate('git');await until(()=>$('git-note').textContent!==gitNote||$('git-repo').options.length>0,'Git loads when opened without a click');
+      {const first=[...document.querySelectorAll('.rail .nav-item')].find(b=>b.id!=='show-board'&&b.offsetParent!==null);
+       document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'1',altKey:true,bubbles:true}));assert(first.classList.contains('active')&&$('home').hidden,'Alt+1 still opens the first page after the Board');}
       document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'0',altKey:true,bubbles:true}));await until(()=>!$('settings').hidden,'Alt+0 opens Settings');
       assert(!$('quit-box').hidden,'Quit sits on the General settings tab');
       AppSettingsTabs.select('data');assert($('quit-box').hidden,'Quit is not shown on other settings tabs');AppSettingsTabs.select('general');
