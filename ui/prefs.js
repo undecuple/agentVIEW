@@ -88,6 +88,8 @@
 ;(()=>{ // Keyboard: Alt+1..9 opens the nth sidebar page (the Board, first in the sidebar, is not counted, so the digits keep the pages they had), Alt+0 Settings; Esc closes the open section or leaves the field. Not inside a terminal.
   document.addEventListener('keydown',e=>{
     if(e.target.closest&&e.target.closest('.xterm,#live-terminal'))return;
+    // An open modal (a dialog) owns the keyboard: no page jumps behind it.
+    if(e.altKey&&document.querySelector('dialog[open]'))return;
     if(e.altKey&&!e.ctrlKey&&!e.metaKey&&/^[1-9]$/.test(e.key)){
       const items=[...document.querySelectorAll('.rail .nav-item')].filter(b=>b.tagName==='BUTTON'&&b.id!=='show-board'&&!b.hidden&&b.offsetParent!==null);
       const b=items[Number(e.key)-1];if(b){e.preventDefault();b.click();}
