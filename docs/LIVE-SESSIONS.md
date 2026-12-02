@@ -155,7 +155,7 @@ The live roster is now compact at narrow widths, launch identity is expandable,
 and the project path stays visible with its full value available in details.
 The focused terminal scrolls into view only on geometry changes; stop controls
 remain available through page scrolling. Terminal height adapts to the viewport and fitted columns/rows
-are sent to the owned PTY.
+are sent to the owned PTY. A display scale change (another monitor, a new fractional scale) refits and redraws the visible terminal in the next frame, after xterm has re-measured its cells; the resize observer shares that frame, so one fit is sent per frame.
 
 Targeted synthetic GUI checks cover 640-pixel restart/input and native Niri
 55%/full columns at 100%, 125%, 150% and 200% scale, including actual child PTY

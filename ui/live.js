@@ -540,7 +540,17 @@
   function sizeLive(){if($('live').hidden)return;const top=Math.max(0,Math.round($('live').getBoundingClientRect().top+window.scrollY));$('live').style.setProperty('--live-top',`${top}px`);}
   window.addEventListener('resize',sizeLive);AppNav.onShow('sessions',()=>requestAnimationFrame(sizeLive));
   new ResizeObserver(sizeLive).observe(document.querySelector('main'));
-  new ResizeObserver(()=>{const s=current();if(s)fit(terminal(s),s);}).observe($('live-terminal'));
+  // One fit per frame for the visible terminal, shared by the resize observer and the display scale watch below.
+  let fitFrame=0,redraw=false,scaleQuery=null;
+  function queueFit(again){redraw=redraw||again;if(fitFrame)return;
+    fitFrame=requestAnimationFrame(()=>{fitFrame=0;const r=redraw;redraw=false;const s=current();if(!s)return;const t=terminal(s);fit(t,s);if(r&&!t.host.hidden)t.term.refresh(0,t.term.rows-1);});}
+  new ResizeObserver(()=>queueFit(false)).observe($('live-terminal'));
+  // Display scaling (another monitor, a new fractional scale) changes devicePixelRatio without resizing the element: refit and
+  // redraw the visible terminal then. One media query for the current ratio, re-armed after each change; no timer. xterm
+  // re-measures its cells in its own listener for the same change, which runs after this one, so the fit waits for the next
+  // frame (fitting here would read the old cell height and could clip the bottom row). Background tabs refit when shown.
+  (function watchScale(){scaleQuery=matchMedia(`(resolution: ${devicePixelRatio}dppx)`);scaleQuery.addEventListener('change',()=>{watchScale();queueFit(true);},{once:true});})();
+  window.AppLive.scaleQuery=()=>scaleQuery;
   // Quick switcher: Ctrl+K anywhere except inside a terminal (there Ctrl+K belongs to the CLI) and the Notes page (its own page jump).
   // Lists sessions by name with their state; typing filters, Up/Down move, Enter opens that session's tab, Esc closes. Never sends input.
   // The highlight follows a session, not a row: a state change that reorders the list keeps the same session highlighted.

@@ -156,6 +156,37 @@
   async function terminalPreferenceChecks(sessions){
     const original=await invoke('app_settings_snapshot'),s=sessions.find(s=>s.provider==='codex');await select(s);
     async function size(nonce){await invoke('live_write',{id:s.id,generation:s.generation,data:`/size ${nonce}\r`});let match;await until(async()=>{match=(await output(s)).match(new RegExp(`SIZE ${nonce} ([0-9]+) ([0-9]+)`));return match;},'native PTY size');return[+match[1],+match[2]];}
+    // A display scale change refits and redraws the visible terminal, through the real listeners in the order the browser fires
+    // them: the app's scale query first, then xterm's own (it re-measures on a window resize too). Two successive ratios with the
+    // host size unchanged; the rendered rows, the fitted rows and the child PTY must agree afterwards.
+    {const host=$('live-terminal').querySelector('.terminal-instance:not([hidden])'),xt=host.querySelector('.xterm');
+      const own=Object.getOwnPropertyDescriptor(window,'devicePixelRatio'),real=devicePixelRatio,box=`${host.clientWidth}x${host.clientHeight}`;
+      const fitP=FitAddon.FitAddon.prototype,termP=Terminal.prototype,f=fitP.fit,r=termP.refresh;let fits=0,draws=0;
+      fitP.fit=function(){fits++;return f.call(this);};termP.refresh=function(a,b){draws++;return r.call(this,a,b);};
+      const [cols0]=await size('scale-0');
+      try{
+        for(const [i,ratio] of [[1,1.25],[2,1.75]].map(([i,k])=>[i,real*k])){
+          fits=0;draws=0;const armed=AppLive.scaleQuery();
+          Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:()=>ratio});
+          AppLive.scaleQuery().dispatchEvent(new Event('change'));window.dispatchEvent(new Event('resize'));
+          assert(fits===0,`scale change ${i}: no fit inside the change listener, before xterm has re-measured`);
+          await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));
+          assert(fits===1&&draws===1,`scale change ${i}: one refit and one redraw in the next frame`);
+          assert(AppLive.scaleQuery()!==armed&&Math.abs(parseFloat(AppLive.scaleQuery().media.split(':')[1])-ratio)<1e-5,`scale change ${i}: the scale watch re-arms for the new ratio (${AppLive.scaleQuery().media})`);
+          assert(`${host.clientWidth}x${host.clientHeight}`===box,`scale change ${i}: the terminal host keeps its size`);
+          const rows=xt.querySelectorAll('.xterm-rows > div').length,cell=parseFloat(getComputedStyle(xt.querySelector('.xterm-rows > div')).height);
+          const cs=getComputedStyle(xt),avail=parseInt(getComputedStyle(host).height)-parseInt(cs.paddingTop)-parseInt(cs.paddingBottom);
+          assert(rows===Math.max(1,Math.floor(avail/cell)),`scale change ${i}: rendered rows fill the host at the new cell height (${rows} rows of ${cell}px in ${avail}px)`);
+          const [c,ro]=await size(`scale-${i}`);
+          assert(ro===rows&&c===cols0,`scale change ${i}: the child PTY has the rendered size (${c}x${ro}, terminal ${cols0}x${rows})`);
+          report('check',`scale ${ratio}: ${rows} rows of ${cell}px`);
+        }
+      }finally{
+        fitP.fit=f;termP.refresh=r;
+        if(own)Object.defineProperty(window,'devicePixelRatio',own);else delete window.devicePixelRatio;
+        AppLive.scaleQuery().dispatchEvent(new Event('change'));window.dispatchEvent(new Event('resize'));
+        await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));
+      }}
     const before=await size('settings-before');
     await AppPrefs.save({...original.settings,theme:'light',ui_scale_percent:110,terminal_font_size:18,terminal_cursor_blink:false,terminal_scrollback:0,quick_prompts:[{id:'inbox',label:'Stored preset fixture',prompt:'Stored preset fixture'}]},original.revision);
     await until(()=>document.body.dataset.appliedScale==='110'&&document.documentElement.dataset.theme==='light','saved theme/zoom applied');
