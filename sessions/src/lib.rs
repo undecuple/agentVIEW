@@ -263,6 +263,17 @@ fn metadata(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionInfo> {
         exit_info: row.get(14)?, exit_at: row.get(15)? })
 }
 
+const DIR_CHANGED: &str = "Saved project directory changed";
+/// The check every use of a saved project folder makes first (launch, Changes): the saved path must still be its own
+/// canonical path (no symlink put in its place or above it since it was registered) and a directory. Returns the
+/// folder's device and inode, so a caller can check afterwards that the same folder is still there.
+pub fn saved_project_dir(dir: &str) -> Result<(u64, u64)> {
+    let path = Path::new(dir);
+    if fs::canonicalize(path).map_err(|_| "Saved project directory is unavailable")? != path { return Err(DIR_CHANGED.into()); }
+    let m = fs::symlink_metadata(path).map_err(|_| "Saved project directory is unavailable")?;
+    if !m.is_dir() { return Err(DIR_CHANGED.into()); }
+    Ok((m.dev(), m.ino()))
+}
 fn executable_identity(path: &Path) -> Result<String> {
     let m = fs::metadata(path).map_err(|_| "Reviewed executable is unavailable")?;
     if !m.is_file() || m.mode() & 0o111 == 0 { return Err("Reviewed executable is not executable".into()); }
@@ -487,9 +498,7 @@ impl SessionManager {
         let mut info = self.get(id)?;
         validate_provider_environment(info.provider)?;
         let tool = self.tools.get(&info.provider).cloned().ok_or("Inspect this provider's installed CLI before starting its session")?;
-        if fs::canonicalize(&info.project_dir).map_err(|_| "Saved project directory is unavailable")? != Path::new(&info.project_dir) {
-            return Err("Saved project directory changed; refusing launch".into());
-        }
+        saved_project_dir(&info.project_dir).map_err(|e| if e == DIR_CHANGED { format!("{e}; refusing launch") } else { e })?;
         if fs::canonicalize(&tool.executable).map_err(|_| "Reviewed executable is unavailable")? != tool.executable
             || executable_identity(&tool.executable)? != tool.identity {
             return Err("Reviewed executable changed; repeat the CLI probe".into());

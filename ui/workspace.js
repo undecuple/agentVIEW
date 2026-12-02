@@ -145,7 +145,15 @@
   $('open-docs').onclick = async () => { try { await invoke('workspace_open_docs'); } catch(e) { notice(String(e)); } };
   let ticking = false;
   async function pulse() { if (ticking||document.body.dataset.demo!=='true') return; ticking = true; try { await invoke('workspace_tick'); await refresh(); } catch(e) { notice(String(e)); } finally { ticking = false; } }
-  refresh(); setInterval(pulse,1000);
+  // The simulated demo moves on every 5 s, and only while its page is shown and the window is visible.
+  let demoTimer = null;
+  function demoClock() {
+    const on = document.body.dataset.demo==='true' && document.body.dataset.page==='agents' && !document.hidden;
+    if (on && !demoTimer) demoTimer = setInterval(pulse,5000); else if (!on && demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+    document.body.dataset.demoTimer = demoTimer ? '5000' : 'off';
+  }
+  window.addEventListener('agentview:navigate',demoClock); window.addEventListener('agentview:preferences',demoClock); document.addEventListener('visibilitychange',demoClock);
+  refresh(); demoClock();
 })();
 // Plain-language error text: what failed, the reason the app gave, and a next step.
 window.friendly=(what,e)=>{const r=String((e&&e.message)||e||'').replace(/^Error:\s*/,'').trim();return `${what}. ${r?r+(/[.!?]$/.test(r)?'':'.')+' ':''}Try again; if it keeps happening, restart the app or check Settings, About for diagnostics.`;};

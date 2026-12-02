@@ -63,7 +63,7 @@ fn live_read_latency_with_twelve_sessions() {
 thread_local! { static CACHE: std::cell::RefCell<TailCache> = std::cell::RefCell::new(TailCache::default()); }
 fn overview_tick(m: &Arc<Mutex<SessionManager>>, roots: &UsageRoots) {
     let probes = m.lock().unwrap().probes(roots).unwrap();
-    CACHE.with(|c| { let acts = activities(&probes, &mut c.borrow_mut()); assert_eq!(acts.len(), 12); });
+    CACHE.with(|c| { let acts = activities(&probes, &c.borrow()); assert_eq!(acts.len(), 12); });
 }
 fn terminal_read(m: &Arc<Mutex<SessionManager>>, live: &SessionInfo, offset: u64) -> u64 {
     let reader = m.lock().unwrap().reader(&live.id, &live.generation).unwrap();

@@ -148,11 +148,10 @@ pub async fn live_rename(window:tauri::WebviewWindow,state:tauri::State<'_,LiveS
 #[tauri::command]
 pub async fn live_remove(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String)->Result<(),String>{manager(window,&state,move|m|m.remove(&id)).await}
 /// Provider-log tails, read by byte offset outside the session manager lock (shared by the activity list, the state list
-/// and the notifier; its own lock, never held together with the manager's).
-static TAILS:Mutex<Option<agent_app_sessions::TailCache>>=Mutex::new(None);
-fn with_tails<T>(f:impl FnOnce(&mut agent_app_sessions::TailCache)->T)->Result<T,String>{
-    let mut g=TAILS.lock().map_err(|_| "Log reader unavailable")?;Ok(f(g.get_or_insert_with(Default::default)))
-}
+/// and the notifier). The cache's own lock is held only to copy or publish an entry, never during file IO, and never
+/// together with the manager's.
+static TAILS:std::sync::OnceLock<agent_app_sessions::TailCache>=std::sync::OnceLock::new();
+fn with_tails<T>(f:impl FnOnce(&agent_app_sessions::TailCache)->T)->Result<T,String>{Ok(f(TAILS.get_or_init(Default::default)))}
 /// Roster copy under the manager lock (one exit check, one query, buffer handles); everything else runs after it is released.
 async fn probes(window:tauri::WebviewWindow,state:&LiveState)->Result<Vec<agent_app_sessions::Probe>,String>{manager(window,state,|m|m.probes(&usage_roots())).await}
 #[tauri::command]
@@ -310,7 +309,7 @@ pub async fn session_changes(window:tauri::WebviewWindow,state:tauri::State<'_,L
     let dir=list.into_iter().find(|s|s.id==id).ok_or("That session no longer exists")?.project_dir;
     let since=STARTED.lock().ok().and_then(|s|s.iter().find(|(i,_)|*i==id).map(|(_,t)|*t)).map(|t|now_s()-t);
     let cfg=Arc::clone(&cfg);
-    tauri::async_runtime::spawn_blocking(move||super::gitview::changes_in(std::path::Path::new(&dir),&cfg,since)).await.map_err(|_|"Could not read the changes".to_string())?
+    tauri::async_runtime::spawn_blocking(move||super::gitview::saved_changes(&dir,&cfg,since)).await.map_err(|_|"Could not read the changes".to_string())?
 }
 /// The manager lock covers only the launch check (no refresh or query while this launch runs); the bytes are copied after it is released.
 #[tauri::command]

@@ -4,8 +4,9 @@
 //! the Notification hook lines matched by `session_id`. All reads happen outside the session manager lock.
 //!
 //! Rule: when the signals disagree or say nothing clear, the state is `working`, never `needs_you`. Nothing here answers,
-//! types into or signals a session. Terminal text is returned only for `needs_you` (the question on screen, or the last
-//! line when a hook says so): one redacted line of at most 80 characters. Every other state carries no terminal text.
+//! types into or signals a session. Terminal text is returned only for `needs_you` with a recognised menu on screen (its
+//! question): one redacted line of at most 80 characters. `needs_you` from a hook alone carries fixed words instead, and
+//! every other state carries no terminal text.
 use agent_app_sessions::{Probe, TailSummary, Turn};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ pub enum State { NeedsYou, Working, Idle, Stuck, Stopped, Refused }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionState { pub id: String, pub label: String, pub state: State, pub since: i64, pub reason: String,
-    /// Only for `needs_you`: the question being asked (or the last terminal line), redacted, at most 80 characters.
+    /// Only for `needs_you`: the question of the recognised menu, redacted, at most 80 characters, or "waiting for you".
     pub last_line_redacted: Option<String> }
 
 // ---- Terminal text -------------------------------------------------------------------------------------------------
@@ -192,11 +193,15 @@ pub fn last_line(lines: &[String]) -> Option<String> {
 }
 fn shown(line: &str) -> String { agent_app_core::policy::redact(line).chars().filter(|c| !c.is_control()).take(80).collect() }
 
-/// The only terminal text a state carries: for `needs_you`, the question of the waiting menu, or the last line when the
-/// menu is not on screen (a hook said so). Every other state: none.
+/// Shown for `needs_you` when no known menu is on screen (a hook or another signal said so): fixed words, no terminal text.
+pub const WAITING_TEXT: &str = "waiting for you";
+/// The only terminal text a state carries: for `needs_you` with a recognised menu on screen, the question of that menu
+/// (or the last line of it). `needs_you` without a recognised menu gets [`WAITING_TEXT`], because the last line could be
+/// anything the session printed. Every other state: none.
 pub fn shown_line(state: State, lines: &[String], screen: &ScreenRead) -> Option<String> {
     if state != State::NeedsYou { return None; }
-    match screen.asked.filter(|_| screen.waiting().is_some()).and_then(|k| lines.get(k)) {
+    if screen.waiting().is_none() { return Some(WAITING_TEXT.into()); }
+    match screen.asked.and_then(|k| lines.get(k)) {
         Some(q) if q.chars().any(|c| c.is_alphanumeric()) => Some(shown(q)),
         _ => last_line(lines),
     }
@@ -330,7 +335,7 @@ pub(crate) fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::
 
 /// States for a roster copied under the manager lock. Runs outside it (terminal tails and logs); `hooks` comes from
 /// [`hook_lines`], read before the transcript cache is locked.
-pub fn states(probes: &[Probe], tails: &mut agent_app_sessions::TailCache, hooks: &HashMap<String, Hook>) -> Vec<SessionState> {
+pub fn states(probes: &[Probe], tails: &agent_app_sessions::TailCache, hooks: &HashMap<String, Hook>) -> Vec<SessionState> {
     let now = now_s();
     tails.retain(&probes.iter().map(|p| p.info.id.as_str()).collect::<Vec<_>>());
     let mut since = SINCE.lock().ok();
@@ -520,10 +525,13 @@ mod tests {
         }
         let ask = lines(CLAUDE_ASK);
         assert_eq!(shown_line(State::NeedsYou, &ask, &read_screen(&ask)).as_deref(), Some("Which branch should I use?"));
-        // A hook said needs_you and no menu is on screen: the last line, redacted.
-        let out = vec![format!("token: \"{}\"", "z".repeat(30))];
-        let got = shown_line(State::NeedsYou, &out, &read_screen(&out)).unwrap();
-        assert!(!got.contains("zzzz"), "{got}");
+        // A hook said needs_you and no menu is on screen: fixed words, never the last line (which no pattern may catch).
+        let out = vec!["hunter2-correct-horse".to_string()];
+        assert_eq!(shown_line(State::NeedsYou, &out, &read_screen(&out)).as_deref(), Some(WAITING_TEXT));
+        // A menu that was dismissed (erased) no longer counts as recognised either.
+        let gone = lines(&format!("{CLAUDE_BASH}\x1b[2K"));
+        assert!(read_screen(&gone).waiting().is_none());
+        assert_eq!(shown_line(State::NeedsYou, &gone, &read_screen(&gone)).as_deref(), Some(WAITING_TEXT));
     }
     #[test] fn a_silent_spinner_line_is_not_busy() {
         // The turn ended in a footer mode without "? for shortcuts", so the spinner line is still the last marker.

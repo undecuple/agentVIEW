@@ -33,7 +33,7 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Demo workspace | `workspace_snapshot` | main.rs | S | reads `agents`, `messages` |
 | | `workspace_send` | main.rs | S | inserts a message |
 | | `workspace_control` | main.rs | S | sets an agent's availability |
-| | `workspace_tick` | main.rs | S | delivers queued demo messages |
+| | `workspace_tick` | main.rs | S | delivers queued demo messages; called every 5 s only while the demo page is shown and the window is visible |
 | | `workspace_open_docs` | main.rs | A | opens or focuses the document window |
 | Sessions | `live_probe` | live.rs | A, M | runs `<cli> --version` and `--help`; configures the manager and remembers what was reviewed (path, version, identity, SHA-256, flags) in the sessions store |
 | Sessions | `live_tools` | live.rs | A, M | restores a remembered inspection when the same file is unchanged (path, regular non-link file, not group/other writable, identity, SHA-256); never runs the CLI; lists configured and changed tools; a restored tool is re-hashed before each start |
@@ -79,7 +79,7 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Subagents | `subagents_report` | subagents.rs | A | read-only: for the given Claude session ids (UUIDs only, at most 32), the subagents Claude Code recorded under `<claude>/projects/<slug>/<session>/subagents/` (an observed format): type, description (first line, path words naming denied folders hidden, redacted, 80 characters), depth, state (running, finished, stale), age, and usage totals of the 16 newest finished ones; symlinks refused, meta files over 64 KB skipped, at most 200 per session; prompts and outputs never read |
 | Needs you | `attention_list` | notify.rs | A | recent quiet, error and hook-waiting lines the monitor saw (in memory, 6 h) |
 | Plan limits | `claude_limits_status` | limits.rs | A | reads the small file a status line script writes from Claude Code's `rate_limits`; sets the alert percentage; never reads credentials |
-| Session changes | `session_changes` | live.rs / gitview.rs | A | changed files and commits since start in one session's repository; fixed read-only git status and log |
+| Session changes | `session_changes` | live.rs / gitview.rs | A | changed files and commits since start in one session's repository; fixed read-only git status and log. The saved folder is checked first as a launch checks it (still its own canonical path, no symlink swapped in) and again after the read (same device and inode), else one-line refusal |
 | Timeline | `timeline_list` | notify.rs | A | in-memory state changes of sessions (started, quiet, active again, ended), 24 h |
 | Project files | `project_file_preview`, `project_file_write` | projwrite.rs | A | consent-gated write of CLAUDE.md, AGENTS.md, HANDOFF.md or BOARD.md into a registered session's folder: preview with hash, explicit confirm, optional backup into the app's `backups/` folder, atomic replace; no links, fixed names |
 | Project board | `kanban_projects`, `kanban_board`, `kanban_alert` | kanban.rs | A | per-project board read from `kanban/<project>.jsonl` (agents append lines; newest line per card wins; five fixed columns); update snippet and agent instruction text |

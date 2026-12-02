@@ -157,6 +157,17 @@ pub struct SinceCommit { id: String, date: String, subject: String }
 #[derive(Serialize)]
 pub struct SessionChanges { repo: String, branch: String, files: Vec<ChangedFile>, total: usize, hidden_by_policy: usize, commits: Vec<SinceCommit>, since_s: Option<i64>, note: &'static str }
 
+/// Changes for a registered session's saved folder. The folder is checked the way a launch checks it (still its own
+/// canonical path, no symlink swapped in) before the repository is looked up, and again afterwards: when the same
+/// folder (device and inode) is no longer there, nothing read in between is returned.
+pub(crate) fn saved_changes(dir: &str, cfg: &Config, since_s: Option<i64>) -> Result<SessionChanges, String> {
+    let refuse = |e: String| if e.ends_with("changed") { format!("{e}; Changes are not shown") } else { e };
+    let before = agent_app_sessions::saved_project_dir(dir).map_err(refuse)?;
+    let r = changes_in(Path::new(dir), cfg, since_s)?;
+    if agent_app_sessions::saved_project_dir(dir).map_err(refuse)? != before { return Err("Saved project directory changed; Changes are not shown".into()); }
+    Ok(r)
+}
+
 /// Changes in the folder of one registered session: the repository above it (up to eight folders), the changed files now and the commits made since
 /// `since_s` seconds ago (when known). Same fixed read-only git commands as the Git view; file names that match the deny names are counted, not listed.
 pub(crate) fn changes_in(dir: &Path, cfg: &Config, since_s: Option<i64>) -> Result<SessionChanges, String> {
@@ -228,6 +239,25 @@ u UU N... 1 2 3 4 a b c conflict.txt\0? new file.txt\0";
         let e = changes_in(&d, &Config::default(), None).err().expect("refused");
         assert!(e.contains("filter or include"), "{e}"); assert!(!marker.exists(), "the configured command must not run");
         let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test] fn a_saved_folder_replaced_by_a_symlink_is_refused() {
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("av-swap-{}", std::process::id())); let _ = std::fs::remove_dir_all(&base);
+        let (saved, other) = (base.join("saved"), base.join("other"));
+        for d in [&saved, &other] {
+            std::fs::create_dir_all(d).unwrap();
+            let s = std::process::Command::new("git").arg("-C").arg(d).args(["init", "-q", "-b", "main"]).output().unwrap(); assert!(s.status.success());
+        }
+        std::fs::write(other.join("replacement.txt"), "x").unwrap();
+        let cfg = Config::default();
+        let dir = saved.to_str().unwrap();
+        assert!(saved_changes(dir, &cfg, None).is_ok(), "the registered folder itself is read");
+        std::fs::rename(&saved, base.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&other, &saved).unwrap();
+        // Without the check, the replacement repository would be read through the saved path.
+        assert!(changes_in(&saved, &cfg, None).unwrap().files.iter().any(|f| f.path == "replacement.txt"));
+        let e = saved_changes(dir, &cfg, None).err().expect("refused");
+        assert_eq!(e, "Saved project directory changed; Changes are not shown");
+        let _ = std::fs::remove_dir_all(&base);
     }
     #[test] fn deny_names_hide_files() {
         let cfg = Config { deny: vec![".env".into(), "*.key".into()], ..Default::default() };

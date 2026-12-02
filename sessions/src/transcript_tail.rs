@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 pub(crate) const TAIL_BYTES: u64 = 256 * 1024;
 
@@ -42,66 +43,89 @@ pub struct TailSummary {
 #[derive(Clone)]
 pub struct TranscriptRef { pub(crate) provider: Provider, pub(crate) root: PathBuf, pub(crate) relative: PathBuf }
 
+#[derive(Clone)]
 struct Entry { dev: u64, ino: u64, offset: u64, aligned: bool, root: PathBuf, relative: PathBuf, summary: TailSummary }
+impl Entry {
+    /// What a reader started from: the file it looked at and where it stopped.
+    fn key(&self) -> (u64, u64, u64, &PathBuf, &PathBuf) { (self.dev, self.ino, self.offset, &self.root, &self.relative) }
+}
 
-/// One per app (behind its own lock, never the session manager's). Keyed by app session id.
+/// One per app, shared by the activity list, the state list and the notifier. Its lock is held only to copy an entry
+/// and to publish one, never during file IO, so a slow log mount delays only the reader of that log.
+/// Keyed by app session id.
 #[derive(Default)]
-pub struct TailCache { entries: HashMap<String, Entry> }
+pub struct TailCache { entries: Mutex<HashMap<String, Entry>> }
 
 impl TailCache {
+    fn entries(&self) -> MutexGuard<'_, HashMap<String, Entry>> { self.entries.lock().unwrap_or_else(|e| e.into_inner()) }
     /// Forget sessions that are gone.
-    pub fn retain(&mut self, ids: &[&str]) { self.entries.retain(|id, _| ids.contains(&id.as_str())); }
+    pub fn retain(&self, ids: &[&str]) { self.entries().retain(|id, _| ids.contains(&id.as_str())); }
     #[cfg(test)]
-    pub(crate) fn offset(&self, id: &str) -> Option<u64> { self.entries.get(id).map(|e| e.offset) }
+    pub(crate) fn offset(&self, id: &str) -> Option<u64> { self.entries().get(id).map(|e| e.offset) }
 
     /// Reads what was appended since the last look and returns the updated summary. None when the log is missing,
-    /// not a private regular file, or unreadable; the cached entry is then dropped.
-    pub fn read(&mut self, id: &str, at: &TranscriptRef) -> Option<TailSummary> {
-        let got = self.read_inner(id, at);
-        if got.is_none() { self.entries.remove(id); }
-        got
+    /// not a private regular file, or unreadable; the cached entry is then dropped. The file is read with the lock
+    /// released; see [`TailCache::publish`] for what happens when another reader got there first.
+    pub fn read(&self, id: &str, at: &TranscriptRef) -> Option<TailSummary> {
+        let before = self.entries().get(id).cloned();
+        let got = scan(before.clone(), at);
+        self.publish(id, before.as_ref(), got)
     }
-    fn read_inner(&mut self, id: &str, at: &TranscriptRef) -> Option<TailSummary> {
-        if !at.root.is_absolute() || std::fs::canonicalize(&at.root).ok()? != at.root { return None; }
-        let mut file = sys::usage_file(&at.root, &at.relative).ok()?;
-        let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.uid() != sys::uid() || meta.mode() & 0o022 != 0 || meta.nlink() != 1 { return None; }
-        let len = meta.len();
-        let same = self.entries.get(id).is_some_and(|e| e.dev == meta.dev() && e.ino == meta.ino() && e.root == at.root && e.relative == at.relative && len >= e.offset);
-        if !same {
-            self.entries.insert(id.to_string(), Entry { dev: meta.dev(), ino: meta.ino(), offset: len.saturating_sub(TAIL_BYTES), aligned: len <= TAIL_BYTES, root: at.root.clone(), relative: at.relative.clone(),
-                summary: TailSummary::default() });
+    /// Stores a finished read only when the cached entry is still the one the read started from (same file identity
+    /// and offset, or still none). Otherwise another reader has moved on meanwhile: this caller still gets its own
+    /// summary, but the cache keeps the newer entry and its offset never goes back.
+    fn publish(&self, id: &str, before: Option<&Entry>, got: Option<Entry>) -> Option<TailSummary> {
+        let mut map = self.entries();
+        let unchanged = map.get(id).map(Entry::key) == before.map(Entry::key);
+        let summary = got.as_ref().map(|e| e.summary.clone());
+        if unchanged {
+            match got { Some(e) => { map.insert(id.to_string(), e); } None => { map.remove(id); } }
         }
-        let entry = self.entries.get_mut(id)?;
-        let (mut from, mut aligned) = (entry.offset, entry.aligned);
-        // More than the cap was appended since the last look: jump to the last 256 KiB (the old turn state no longer applies).
-        if len - from > TAIL_BYTES { from = len - TAIL_BYTES; aligned = false; entry.summary.turn = Turn::Unknown; }
-        if from < len {
-            file.seek(SeekFrom::Start(from)).ok()?;
-            let mut bytes = Vec::with_capacity((len - from) as usize);
-            (&mut file).take(len - from).read_to_end(&mut bytes).ok()?;
-            // A read that starts mid-record drops everything up to the first line break.
-            let mut start = 0;
-            if !aligned {
-                match bytes.iter().position(|b| *b == b'\n') { Some(p) => { start = p + 1; aligned = true; } None => start = bytes.len() }
-            }
-            let body = &bytes[start..];
-            match body.iter().rposition(|b| *b == b'\n') {
-                Some(last) => {
-                    for line in String::from_utf8_lossy(&body[..last]).lines() { apply(&mut entry.summary, at.provider, line); }
-                    from += (start + last + 1) as u64;
-                }
-                // Only a partial line so far: wait for the rest, unless it is longer than the cap (then step over it).
-                None if body.len() as u64 >= TAIL_BYTES => { from += bytes.len() as u64; aligned = false; }
-                None => from += start as u64,
-            }
-        }
-        entry.offset = from;
-        entry.aligned = aligned;
-        entry.summary.size = len;
-        entry.summary.modified = meta.mtime();
-        Some(entry.summary.clone())
+        summary
     }
+}
+
+/// The file IO of one read, on a private copy of the cached entry (no lock held). None when the log is missing, not a
+/// private regular file, or unreadable.
+fn scan(prev: Option<Entry>, at: &TranscriptRef) -> Option<Entry> {
+    if !at.root.is_absolute() || std::fs::canonicalize(&at.root).ok()? != at.root { return None; }
+    let mut file = sys::usage_file(&at.root, &at.relative).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != sys::uid() || meta.mode() & 0o022 != 0 || meta.nlink() != 1 { return None; }
+    let len = meta.len();
+    let mut entry = match prev {
+        Some(e) if e.dev == meta.dev() && e.ino == meta.ino() && e.root == at.root && e.relative == at.relative && len >= e.offset => e,
+        _ => Entry { dev: meta.dev(), ino: meta.ino(), offset: len.saturating_sub(TAIL_BYTES), aligned: len <= TAIL_BYTES, root: at.root.clone(), relative: at.relative.clone(),
+            summary: TailSummary::default() },
+    };
+    let (mut from, mut aligned) = (entry.offset, entry.aligned);
+    // More than the cap was appended since the last look: jump to the last 256 KiB (the old turn state no longer applies).
+    if len - from > TAIL_BYTES { from = len - TAIL_BYTES; aligned = false; entry.summary.turn = Turn::Unknown; }
+    if from < len {
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut bytes = Vec::with_capacity((len - from) as usize);
+        (&mut file).take(len - from).read_to_end(&mut bytes).ok()?;
+        // A read that starts mid-record drops everything up to the first line break.
+        let mut start = 0;
+        if !aligned {
+            match bytes.iter().position(|b| *b == b'\n') { Some(p) => { start = p + 1; aligned = true; } None => start = bytes.len() }
+        }
+        let body = &bytes[start..];
+        match body.iter().rposition(|b| *b == b'\n') {
+            Some(last) => {
+                for line in String::from_utf8_lossy(&body[..last]).lines() { apply(&mut entry.summary, at.provider, line); }
+                from += (start + last + 1) as u64;
+            }
+            // Only a partial line so far: wait for the rest, unless it is longer than the cap (then step over it).
+            None if body.len() as u64 >= TAIL_BYTES => { from += bytes.len() as u64; aligned = false; }
+            None => from += start as u64,
+        }
+    }
+    entry.offset = from;
+    entry.aligned = aligned;
+    entry.summary.size = len;
+    entry.summary.modified = meta.mtime();
+    Some(entry)
 }
 
 fn safe_name(name: &str) -> bool { !name.is_empty() && name.len() <= 48 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')) }
@@ -202,7 +226,7 @@ mod tests {
 
     #[test] fn reads_only_appended_lines_and_follows_the_turn() {
         let (_d, at, file) = setup();
-        let mut cache = TailCache::default();
+        let cache = TailCache::default();
         assert!(cache.read("a", &at).is_none(), "a missing log is no summary");
         append(&file, TOOL);
         let s = cache.read("a", &at).unwrap();
@@ -223,9 +247,33 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("secret") && !json.contains("private") && !json.contains("done"), "no content leaves the reader: {json}");
     }
+    #[test] fn a_read_that_lost_a_race_never_moves_the_cache_back() {
+        let (_d, at, file) = setup();
+        append(&file, TOOL);
+        let cache = TailCache::default();
+        cache.read("a", &at).unwrap();
+        // Two readers copy the same entry; the slow one scanned before RESULT was appended and publishes last.
+        let start = cache.entries().get("a").cloned();
+        let slow = scan(start.clone(), &at);
+        append(&file, RESULT);
+        let fast = scan(start.clone(), &at);
+        assert_eq!(cache.publish("a", start.as_ref(), fast).unwrap().turn, Turn::Working);
+        let newer = Some((TOOL.len() + RESULT.len()) as u64);
+        assert_eq!(cache.offset("a"), newer);
+        // The slow reader still gets its own answer, but the cache keeps the newer entry.
+        assert_eq!(cache.publish("a", start.as_ref(), slow).unwrap().turn, Turn::ToolRunning("Bash".into()));
+        assert_eq!(cache.offset("a"), newer);
+        // A slow read that failed does not drop the newer entry either.
+        assert!(cache.publish("a", start.as_ref(), None).is_none());
+        assert_eq!(cache.offset("a"), newer);
+        // With no race, a read publishes as before.
+        append(&file, END);
+        assert_eq!(cache.read("a", &at).unwrap().turn, Turn::EndOfTurn);
+        assert_eq!(cache.offset("a"), Some((TOOL.len() + RESULT.len() + END.len()) as u64));
+    }
     #[test] fn starts_over_when_the_file_shrinks_or_is_replaced() {
         let (_d, at, file) = setup();
-        let mut cache = TailCache::default();
+        let cache = TailCache::default();
         append(&file, &format!("{TOOL}{RESULT}"));
         assert_eq!(cache.read("a", &at).unwrap().turn, Turn::Working);
         // Truncated and rewritten shorter: read again from the start.
@@ -251,7 +299,7 @@ mod tests {
         let (_d, at, file) = setup();
         let filler = format!("{{\"type\":\"progress\",\"x\":\"{}\"}}\n", "y".repeat(1000));
         append(&file, &format!("{TOOL}{}", filler.repeat(300)));
-        let mut cache = TailCache::default();
+        let cache = TailCache::default();
         let s = cache.read("a", &at).unwrap();
         assert_eq!(s.turn, Turn::Unknown, "the tool record is older than the window");
         assert_eq!(s.size, (TOOL.len() + filler.len() * 300) as u64);
