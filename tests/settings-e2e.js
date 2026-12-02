@@ -69,7 +69,15 @@
       { // tabs and the issue helper
         const vis=id=>!$(id).hidden;
         window.AppSettingsTabs.select('general');assert(!vis('hook-box')&&!vis('codexcfg-box')&&!vis('limits-box')&&!vis('desk-box')&&!vis('ih-box'),'notification and about cards are hidden on General');
-        window.AppSettingsTabs.select('notifications');assert(vis('hook-box')&&vis('codexcfg-box')&&vis('limits-box')&&vis('desk-box')&&!vis('ih-box'),'all notification cards show on the Notifications tab only');
+        window.AppSettingsTabs.select('notifications');assert(vis('hook-box')&&vis('codexcfg-box')&&vis('limits-box')&&vis('desk-box')&&vis('wait-box')&&!vis('ih-box'),'all notification cards show on the Notifications tab only');
+        { // wait alert: no choice saved means off, whatever channels are on; the minutes are range-checked
+          const w=await invoke('wait_alert');assert(w.chosen===null&&w.minutes===10&&!w.enabled&&!$('wait-on').checked,'wait alert defaults: no choice, 10 minutes, off');
+          $('wait-min').value='12';$('wait-min').dispatchEvent(new Event('change'));await until(async()=>(await invoke('wait_alert')).minutes===12,'wait alert minutes saved');{const m=await invoke('wait_alert');assert(m.chosen===null&&!m.enabled,'setting the minutes does not switch the alert on');}
+          let refused=0;for(const m of [0,121])try{await invoke('wait_alert',{minutes:m});}catch(_){refused++;}assert(refused===2&&(await invoke('wait_alert')).minutes===12,'wait alert minutes outside 1-120 are refused');
+          $('wait-on').checked=true;$('wait-on').dispatchEvent(new Event('change'));await until(async()=>(await invoke('wait_alert')).chosen===true,'wait alert switched on');
+          $('wait-on').checked=false;$('wait-on').dispatchEvent(new Event('change'));await until(()=>$('wait-state').textContent==='Off.','wait alert switched off');
+          const off=await invoke('wait_alert');assert(off.chosen===false&&!off.enabled&&off.minutes===12,'wait alert off keeps the minutes');
+        }
         window.AppSettingsTabs.select('about');assert(vis('ih-box')&&!vis('desk-box'),'the issue helper shows on the About tab');
         const set=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input'));};
         await until(()=>$('ih-version').value.startsWith('agentVIEW '),'issue helper knows the version');

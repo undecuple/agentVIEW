@@ -144,12 +144,13 @@ sequenceDiagram
   H->>F: append one JSON line (or rewrite claude-limits.json)
   M->>F: read new complete lines only (symlinks refused, caps, redaction)
   M->>M: also compares session activity (quiet 10 min, ended, started) and plan-limit percentages against the saved threshold
+  M->>M: wait alert (when on): live_states rows that stayed needs_you or stuck for N minutes, once per wait, at most 6 per 10 min
   M->>M: dedupe, then record in memory (needs-you list, timeline)
   M->>N: desktop notification (if switched on) and webhooks that chose the event
   UI->>M: attention_list, timeline_list, claude_limits_status (read only)
 ```
 
-Nothing here answers or approves a prompt. A Claude "waiting" line, a finished Codex turn and a plan-limit percentage are data that the agent tool reported. Plan-limit alerts go first in a tick and a window already over the threshold at app start is not alerted again.
+Nothing here answers or approves a prompt. A Claude "waiting" line, a finished Codex turn and a plan-limit percentage are data that the agent tool reported. Plan-limit alerts go first in a tick and a window already over the threshold at app start is not alerted again. The wait alert uses the same states as `live_states` (roster copied under the session lock with `try_lock`, terminal and log tails read after it is released) and its text is only "agentVIEW: <session name> needs you (N min)" or "... looks stuck (N min)"; it goes to the desktop (if on) and to webhook destinations that chose "waiting". It is off until the person switches it on in Settings; a webhook or desktop channel alone does not switch it on.
 
 ## 7. Resume after a restart
 

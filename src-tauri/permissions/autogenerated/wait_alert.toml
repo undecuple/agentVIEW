@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wait-alert"
+description = "Enables the wait_alert command without any pre-configured scope."
+commands.allow = ["wait_alert"]
+
+[[permission]]
+identifier = "deny-wait-alert"
+description = "Denies the wait_alert command without any pre-configured scope."
+commands.deny = ["wait_alert"]
