@@ -633,3 +633,32 @@ fn follow_guard_undo_and_rollback() {
     assert_eq!(ready(&mut manager,&live)["argv"],serde_json::json!(["--resume",record.id]));
     manager.shutdown().unwrap();
 }
+
+#[test]
+fn probes_mark_where_output_after_the_last_input_begins_and_when_the_launch_started() {
+    let fixture = Fixture::new();let mut manager = fixture.manager();
+    let record = manager.create("Marked",&fixture.a).unwrap();
+    let live = manager.start(&record.id).unwrap();
+    ready(&mut manager,&live);
+    let roots = UsageRoots { claude: None, codex: None };
+    let probe = manager.probes(&roots).unwrap().into_iter().find(|p|p.info.id==live.id).unwrap();
+    let (tail, mark) = probe.pty_tail_marked(1 << 20);
+    assert_eq!(mark, 0, "no input yet");
+    assert!(String::from_utf8_lossy(&tail).contains("READY:"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert!(probe.started_at.is_some_and(|t| t <= now && now - t < 60), "launch time of this process");
+    manager.write(&live.id,&live.generation,b"\x1b[I\x1b[O").unwrap();
+    assert_eq!(manager.probes(&roots).unwrap().into_iter().find(|p|p.info.id==live.id).unwrap().pty_tail_marked(1 << 20).1, 0, "focus reports are not input");
+    manager.write(&live.id,&live.generation,b"after-mark\n").unwrap();
+    output(&mut manager,&live,"after-mark");
+    let probe = manager.probes(&roots).unwrap().into_iter().find(|p|p.info.id==live.id).unwrap();
+    let (tail, mark) = probe.pty_tail_marked(1 << 20);
+    assert!(mark > 0 && mark <= tail.len());
+    assert!(!String::from_utf8_lossy(&tail[..mark]).contains("after-mark"), "the echo comes after the input");
+    assert!(String::from_utf8_lossy(&tail[mark..]).contains("after-mark"));
+    let (short, m2) = probe.pty_tail_marked(8);
+    assert!(short.len() <= 8 && m2 == 0, "input before the returned bytes");
+    manager.shutdown().unwrap();
+    let probe = manager.probes(&roots).unwrap().into_iter().find(|p|p.info.id==live.id).unwrap();
+    assert_eq!(probe.started_at, None, "only while it runs");
+}

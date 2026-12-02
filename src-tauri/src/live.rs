@@ -157,13 +157,14 @@ pub async fn live_activity(window:tauri::WebviewWindow,state:tauri::State<'_,Liv
     let list=probes(window,&state).await?;
     tauri::async_runtime::spawn_blocking(move||with_tails(|t|agent_app_sessions::activities(&list,t))).await.map_err(|_| "Activity read failed")?
 }
-/// Per session: needs_you, working, idle, stuck, stopped or refused, since when, a short reason and one redacted line of at
-/// most 80 characters from the terminal. Read-only; when unsure the state is working, never needs_you.
+/// Per session: needs_you, working, idle, stuck, stopped or refused, since when and a short reason; for needs_you only,
+/// the question on screen as one redacted line of at most 80 characters. Read-only; when unsure the state is working,
+/// never needs_you. The hook files are read before the transcript cache is locked.
 #[tauri::command(async)]
 pub async fn live_states(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<Vec<super::attention::SessionState>,String>{
     super::authorized(&window)?;
     let list=probes(window,&state).await?;
-    tauri::async_runtime::spawn_blocking(move||with_tails(|t|super::attention::states(&list,t))).await.map_err(|_| "State read failed")?
+    tauri::async_runtime::spawn_blocking(move||{let hooks=super::attention::hook_lines();with_tails(|t|super::attention::states(&list,t,&hooks))}).await.map_err(|_| "State read failed")?
 }
 #[tauri::command]
 pub async fn live_stop_all(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>)->Result<usize,String>{manager(window,&state,|m|m.stop_all()).await}
@@ -362,10 +363,12 @@ impl LiveState {
     }
     /// Activity for the background notifier. Never blocks a terminal action: it returns None when the manager is busy,
     /// not opened yet (no session was ever used in this run) or the workspace is closing.
-    /// With `states`, also the live_states view of the same roster (the wait alert); both are read after the lock is released.
+    /// With `states`, also the live_states view of the same roster (the wait alert); both are read after the lock is released,
+    /// and the hook files (as in live_states) before the transcript cache is locked.
     pub fn peek_activity(&self,states:bool)->Option<(Vec<agent_app_sessions::Activity>,Vec<super::attention::SessionState>)>{
         if self.closing.load(Ordering::Acquire){return None;}
         let list={let mut guard=self.manager.try_lock().ok()?;guard.as_mut()?.probes(&usage_roots()).ok()?};
-        with_tails(|t|(agent_app_sessions::activities(&list,t),if states{super::attention::states(&list,t)}else{Vec::new()})).ok()
+        let hooks=if states{super::attention::hook_lines()}else{std::collections::HashMap::new()};
+        with_tails(|t|(agent_app_sessions::activities(&list,t),if states{super::attention::states(&list,t,&hooks)}else{Vec::new()})).ok()
     }
 }

@@ -1,7 +1,18 @@
 'use strict';
 (() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
-  let prev=new Map(),rows=[],tokens=new Map(),timer=null;
+  let prev=new Map(),rows=[],tokens=new Map(),timer=null,polling=false,freshWanted=false;
+  // Automatic reads on this page run at most every 5 s, only while it is shown, and never overlap: the Overview and its
+  // Resume state card share one live_activity request, and a reading younger than 4 s is reused. fresh skips the reuse
+  // (after Stop all) but still waits for a request already under way.
+  const TICK_MS=5000;
+  window.ActivityFeed=(()=>{let inflight=null,last=null,at=0;
+    const read=(fresh=false)=>{
+      if(inflight)return fresh?inflight.catch(()=>{}).then(()=>read(true)):inflight;
+      if(!fresh&&last&&performance.now()-at<4000)return Promise.resolve(last);
+      inflight=invoke('live_activity').then(r=>{last=r;at=performance.now();return r;}).finally(()=>{inflight=null;});
+      return inflight;};
+    return {read,TICK_MS};})();
   const fmtB=n=>n<1024?`${Math.round(n)} B`:n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`;
   const fmtN=n=>n==null?'—':n>=1e6?`${(n/1e6).toFixed(2)}M`:n>=1e3?`${(n/1e3).toFixed(1)}k`:String(n);
   const ago=ms=>ms==null?'—':ms<1500?'now':ms<60000?`${Math.round(ms/1000)}s ago`:ms<3600000?`${Math.round(ms/60000)} min ago`:`${Math.round(ms/3600000)} h ago`;
@@ -82,10 +93,13 @@
     $('ov-stopall').disabled=!running;$('ov-stopall').textContent=running?`Stop all running (${running})`:'Stop all running';
     $('ov-summary').textContent=rows.length?`${list.length} shown of ${rows.length} registered · ${running} running`:'No sessions are registered yet. Add one on the Sessions page.';
   }
-  async function poll(){
+  async function poll(fresh=false){
     if(document.hidden||$('overview').hidden)return;
+    // A fresh request that arrives while a tick is reading runs again once that read ends.
+    if(polling){if(fresh)freshWanted=true;return;}
+    polling=true;freshWanted=false;
     try{
-      const [act,use]=await Promise.all([invoke('live_activity'),invoke('usage_snapshot').catch(()=>({sessions:[]}))]);
+      const [act,use]=await Promise.all([ActivityFeed.read(fresh),invoke('usage_snapshot').catch(()=>({sessions:[]}))]);
       signals=await invoke('attention_list').catch(()=>[]);
       {const ls=await invoke('claude_limits_status',{}).catch(()=>null),el=$('ov-limits'),l=ls&&ls.limits;
        const nowS=Date.now()/1000,live=w=>w&&w.resets_at>nowS?w:null,f5=l&&live(l.five),s7=l&&live(l.seven);
@@ -93,12 +107,14 @@
       rows=act;tokens=new Map((use.sessions||[]).map(s=>[s.app_session_id,s.totals&&s.totals.total_tokens]));
       sample(rows);render();$('ov-updated').textContent='Updated '+new Date().toLocaleTimeString();
     }catch(e){$('ov-summary').textContent=String(e);}
+    finally{polling=false;}
+    if(freshWanted){freshWanted=false;await poll(true);}
   }
   $('ov-stopall').onclick=()=>{$('ov-stopall').hidden=true;$('ov-stopall-confirm').hidden=false;$('ov-stopall-cancel').hidden=false;};
   const resetStop=()=>{$('ov-stopall').hidden=false;$('ov-stopall-confirm').hidden=true;$('ov-stopall-cancel').hidden=true;};
   $('ov-stopall-cancel').onclick=resetStop;
-  $('ov-stopall-confirm').onclick=async()=>{resetStop();try{const n=await invoke('live_stop_all');$('ov-summary').textContent=`Stopped ${n} running session${n===1?'':'s'}.`;}catch(e){$('ov-summary').textContent=String(e);}await poll();};
-  function start(){clearInterval(timer);poll();timeCard();timer=setInterval(()=>{poll();if(++ticks%10===0)timeCard();},2000);}
+  $('ov-stopall-confirm').onclick=async()=>{resetStop();try{const n=await invoke('live_stop_all');$('ov-summary').textContent=`Stopped ${n} running session${n===1?'':'s'}.`;}catch(e){$('ov-summary').textContent=String(e);}await poll(true);};
+  function start(){clearInterval(timer);poll();timeCard();timer=setInterval(()=>{if(document.hidden||$('overview').hidden)return;poll();if(++ticks%4===0)timeCard();},TICK_MS);}
   function stop(){clearInterval(timer);timer=null;}
   for(const id of ['ov-provider','ov-state','ov-text','ov-sort'])$(id).addEventListener('input',render);
   window.addEventListener('agentview:navigate',e=>{if(e.detail==='overview')start();else stop();});
