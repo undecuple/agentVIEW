@@ -11,7 +11,7 @@ flowchart LR
     L["manager.lock"]
     E["exports/"]
     SG["signals/"]
-    FL["flag files: desktop-notify, limit-alert-pct"]
+    FL["flag files: desktop-notify, limit-alert-pct, wait-alert"]
   end
   SD --> S
   SG --> SF["claude-notify.jsonl, codex-notify.jsonl, claude-limits.json (written by the person's own hooks and status line; the app only reads)"]
@@ -60,7 +60,7 @@ The only browser-side storage is the sidebar-collapse flag in `localStorage`.
 
 ## Signals folder and flag files
 
-`signals/` (mode 0700, owned by you) holds files that the person's own tools write and the app only reads (symlinks refused, size capped, fields validated, text redacted): `claude-notify.jsonl` (Claude Notification hook), `codex-notify.jsonl` (Codex `notify`, turn finished) and `claude-limits.json` (the status line's 5-hour and 7-day plan usage, 4 KB cap). The app creates the folder; the snippets in Settings tell the person what to add to their own Claude or Codex settings, and the app never edits those. Two small flag files in the data directory hold app choices: `desktop-notify` (desktop notifications on) and `limit-alert-pct` (plan-limit alert percentage).
+`signals/` (mode 0700, owned by you) holds files that the person's own tools write and the app only reads (symlinks refused, size capped, fields validated, text redacted): `claude-notify.jsonl` (Claude Notification hook), `codex-notify.jsonl` (Codex `notify`, turn finished) and `claude-limits.json` (the status line's 5-hour and 7-day plan usage, 4 KB cap). The app creates the folder; the snippets in Settings tell the person what to add to their own Claude or Codex settings, and the app never edits those. Three small flag files in the data directory hold app choices: `desktop-notify` (desktop notifications on), `limit-alert-pct` (plan-limit alert percentage) and `wait-alert` (the wait alert: `auto` (no choice yet, which counts as off), `on` or `off`, and its minutes).
 
 ## Away mode
 

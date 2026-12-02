@@ -145,6 +145,91 @@ pub fn desktop_notify(window: tauri::WebviewWindow, enabled: Option<bool>, test:
     Ok(desktop_status())
 }
 
+// ---- Wait alert: a session that has been NEEDS YOU or STUCK (the live_states view) for N minutes. The text is the session's
+// name and its state only; it goes through the channels already switched on (desktop notifications, and webhook destinations
+// that chose the "waiting" event). Once per session per wait, at most 6 alerts in 10 minutes in total.
+const WAIT_MIN_DEFAULT: u32 = 10;
+const WAIT_CAP: usize = 6;
+const WAIT_WINDOW_S: i64 = 600;
+/// Wait alerts added to one tick's send list, which delivers its first SEND_PER_TICK messages.
+const WAIT_PER_TICK: usize = 2;
+const SEND_PER_TICK: usize = 5;
+fn wait_file() -> Result<std::path::PathBuf, String> { Ok(super::app_data_dir()?.join("wait-alert")) }
+/// The saved choice: `auto` (no choice yet, which means off), `on` or `off`, and the minutes (1-120).
+pub fn parse_wait(s: &str) -> (Option<bool>, u32) {
+    let mut it = s.split_whitespace();
+    let chosen = match it.next() { Some("on") => Some(true), Some("off") => Some(false), _ => None };
+    let minutes = it.next().and_then(|m| m.parse::<u32>().ok()).filter(|m| (1..=120).contains(m)).unwrap_or(WAIT_MIN_DEFAULT);
+    (chosen, minutes)
+}
+fn wait_setting() -> (Option<bool>, u32) {
+    let Ok(p) = wait_file() else { return (None, WAIT_MIN_DEFAULT) };
+    if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() <= 64) { return (None, WAIT_MIN_DEFAULT); }
+    std::fs::read_to_string(p).map(|s| parse_wait(&s)).unwrap_or((None, WAIT_MIN_DEFAULT))
+}
+/// Webhook destinations that are on and chose the "waiting" event (the wait alert goes only to these).
+fn waiting_hooks(app: &tauri::AppHandle) -> usize {
+    use tauri::Manager;
+    let state = app.state::<super::WorkspaceState>();
+    let hooks = state.0.as_ref().ok().and_then(|m| m.lock().ok()).and_then(|s| s.webhooks().ok()).unwrap_or_default();
+    hooks.iter().filter(|h| h.enabled && h.events.iter().any(|e| e == "waiting")).count()
+}
+/// Whether the alert runs now: switched on by the person (it is off until then), and at least one channel is on.
+fn wait_active(app: &tauri::AppHandle) -> Option<u32> {
+    let (chosen, minutes) = wait_setting();
+    if chosen != Some(true) { return None; }
+    (desktop_enabled() || waiting_hooks(app) > 0).then_some(minutes)
+}
+
+/// Per session: the state seen last tick and whether this wait was already alerted; plus the send times for the rate cap.
+#[derive(Default)]
+pub struct WaitAlerts { episodes: HashMap<String, (super::attention::State, bool)>, sent: Vec<i64> }
+/// The only text that leaves the machine: the cleaned session name, its state and the minutes.
+pub fn wait_text(name: &str, state: super::attention::State, mins: i64) -> String {
+    let what = if state == super::attention::State::Stuck { "looks stuck" } else { "needs you" };
+    format!("agentVIEW: {} {what} ({mins} min)", clean_name(name))
+}
+/// Pure decision. `rows` are (session id, display name, state, since) from live_states. A wait is alerted once, when it has
+/// lasted `minutes`; it re-arms only after the session leaves that state. Over the rate cap, or past `budget` (the room left in
+/// this tick's send list), the alert is not marked as sent and goes out on a later tick.
+pub fn wait_alerts(w: &mut WaitAlerts, rows: &[(&str, &str, super::attention::State, i64)], now: i64, minutes: u32, budget: usize) -> Vec<String> {
+    use super::attention::State;
+    w.sent.retain(|t| now - *t < WAIT_WINDOW_S);
+    let mut out = Vec::new();
+    let mut next = HashMap::new();
+    for &(id, name, state, since) in rows {
+        let mut done = w.episodes.get(id).is_some_and(|&(st, d)| st == state && d);
+        let waited = now - since;
+        if matches!(state, State::NeedsYou | State::Stuck) && !done && waited >= minutes as i64 * 60 && w.sent.len() < WAIT_CAP && out.len() < budget {
+            out.push(wait_text(name, state, waited / 60));
+            w.sent.push(now);
+            done = true;
+        }
+        next.insert(id.to_string(), (state, done));
+    }
+    w.episodes = next;
+    out
+}
+#[derive(Serialize)]
+pub struct WaitAlertStatus { enabled: bool, chosen: Option<bool>, minutes: u32, desktop: bool, webhooks: usize }
+/// Read (both arguments empty), switch on or off (`enabled`), or set the minutes (1-120). The choice is a small file in the app's data folder.
+#[tauri::command(async)]
+pub fn wait_alert(window: tauri::WebviewWindow, app: tauri::AppHandle, enabled: Option<bool>, minutes: Option<u32>) -> Result<WaitAlertStatus, String> {
+    super::authorized(&window)?;
+    if let Some(m) = minutes { if !(1..=120).contains(&m) { return Err("Choose 1 to 120 minutes".into()); } }
+    if enabled.is_some() || minutes.is_some() {
+        let (chosen, old) = wait_setting();
+        let chosen = enabled.or(chosen);
+        let line = format!("{} {}", match chosen { Some(true) => "on", Some(false) => "off", None => "auto" }, minutes.unwrap_or(old));
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(wait_file()?).map_err(|_| "Could not save the setting")?;
+        f.write_all(line.as_bytes()).map_err(|_| "Could not save the setting")?;
+    }
+    let (chosen, minutes) = wait_setting();
+    let (desktop, webhooks) = (desktop_enabled(), waiting_hooks(&app));
+    Ok(WaitAlertStatus { enabled: chosen == Some(true), chosen, minutes, desktop, webhooks })
+}
+
 #[derive(Serialize)]
 pub struct HookRow { id: i64, name: String, host: Option<String>, enabled: bool, events: Vec<String> }
 #[derive(Serialize)]
@@ -264,12 +349,14 @@ pub fn start_monitor(app: tauri::AppHandle) {
         let mut tl_prev: HashMap<String, (bool, bool)> = HashMap::new();
         let mut tl_seeded = false;
         let mut sig_seen: HashMap<(String, String), Instant> = HashMap::new();
+        let mut wait = WaitAlerts::default();
         loop {
             std::thread::sleep(poll_interval());
             let dt = last.elapsed().min(Duration::from_secs(90)).as_millis() as i64;
             last = Instant::now();
             let live = app.state::<super::live::LiveState>();
-            let acts = live.peek_activity();
+            let wait_min = wait_active(&app);
+            let (acts, states) = match live.peek_activity(wait_min.is_some()) { Some((a, st)) => (Some(a), Some(st)), None => (None, None) };
             let mut msgs: Vec<(&'static str, String)> = Vec::new();
             // Plan-limit alerts go first so a burst of other messages cannot push them past the per-tick cap. A window already over the threshold when the app
             // starts is marked as known (not alerted again after every restart); the Overview still shows it.
@@ -278,6 +365,19 @@ pub fn start_monitor(app: tauri::AppHandle) {
                 if lim_started { msgs.extend(found.into_iter().map(|m| ("limit", m))); }
             }
             lim_started = true;
+            // Wait alerts next, as "waiting" messages (desktop, and webhooks that chose that event). A tick without a roster changes nothing.
+            // At most WAIT_PER_TICK per tick, and never past the 5 messages a tick delivers, so an alert is marked sent only when it is
+            // sent and the error, quiet and hook messages after it keep room; the rest go out on later ticks.
+            match (wait_min, &acts, &states) {
+                (None, _, _) => wait = WaitAlerts::default(),
+                (Some(min), Some(a), Some(st)) => {
+                    let names: HashMap<&str, &str> = a.iter().map(|x| (x.id.as_str(), x.display_name.as_str())).collect();
+                    let rows: Vec<_> = st.iter().map(|x| (x.id.as_str(), names.get(x.id.as_str()).copied().unwrap_or(x.label.as_str()), x.state, x.since)).collect();
+                    let budget = WAIT_PER_TICK.min(SEND_PER_TICK.saturating_sub(msgs.len()));
+                    msgs.extend(wait_alerts(&mut wait, &rows, now_s(), min, budget).into_iter().map(|m| ("waiting", m)));
+                }
+                _ => {}
+            }
             if let Some(acts) = &acts {
                 tl_push(timeline_events(&mut tl_prev, acts, tl_seeded)); tl_seeded = true;
                 let samples = super::timelog::sample(acts, dt);
@@ -299,7 +399,7 @@ pub fn start_monitor(app: tauri::AppHandle) {
             if msgs.is_empty() { continue; }
             for (kind, m) in &msgs { if *kind != "finished" { record(kind, m); } }
             if desktop_enabled() {
-                for (kind, m) in msgs.iter().filter(|(k, _)| *k != "finished").take(5) {
+                for (kind, m) in msgs.iter().filter(|(k, _)| *k != "finished").take(SEND_PER_TICK) {
                     let _ = kind;
                     let r = desktop_send(m);
                     if let Ok(mut l) = DESK_LAST.lock() { *l = match &r { Ok(()) => "Last desktop notification sent".into(), Err(e) => format!("Last desktop notification failed: {e}") }; }
@@ -307,7 +407,7 @@ pub fn start_monitor(app: tauri::AppHandle) {
             }
             let state = app.state::<super::WorkspaceState>();
             let hooks = state.0.as_ref().ok().and_then(|m| m.lock().ok()).and_then(|s| s.webhooks().ok()).unwrap_or_default();
-            for (kind, m) in msgs.into_iter().take(5) {
+            for (kind, m) in msgs.into_iter().take(SEND_PER_TICK) {
                 for h in hooks.iter().filter(|h| h.enabled && h.events.iter().any(|e| e == kind)) {
                     match send(h.id, &h.url, &m) { Ok(()) => set_last(format!("Last message sent to {}", h.name)), Err(e) => set_last(format!("Last send to {} failed: {e}", h.name)) }
                     std::thread::sleep(Duration::from_secs(2));
@@ -405,6 +505,77 @@ mod tests {
         std::fs::write(&p, "{\"t\":5,\"s\":\"conv-a\",\"c\":\"/w/one/proj\",\"k\":\"permission_prompt\",\"m\":\"\"}\n").unwrap();
         let m = hook_messages(Ok(p), "Claude Code", &mut off, &mut seen, &acts);
         assert_eq!(m.len(), 1); assert!(m[0].1.contains("Agent app-a"), "{}", m[0].1);
+    }
+    use super::super::attention::State;
+    /// The decision with no per-tick limit (the rate cap still applies).
+    fn wa(w: &mut WaitAlerts, rows: &[(&str, &str, State, i64)], now: i64, minutes: u32) -> Vec<String> { wait_alerts(w, rows, now, minutes, usize::MAX) }
+    #[test] fn wait_alert_waits_for_the_threshold_and_fires_once_per_wait() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        // 9 minutes: not yet; 10 minutes: once; still waiting: nothing more.
+        assert!(wa(&mut w, &[("a", "proj · coord · Claude", State::NeedsYou, t0)], t0 + 9 * 60, 10).is_empty());
+        assert_eq!(wa(&mut w, &[("a", "proj · coord · Claude", State::NeedsYou, t0)], t0 + 10 * 60, 10), vec!["agentVIEW: proj · coord · Claude needs you (10 min)"]);
+        assert!(wa(&mut w, &[("a", "proj · coord · Claude", State::NeedsYou, t0)], t0 + 40 * 60, 10).is_empty());
+        // Leaving the state re-arms it; the next wait is alerted again once it is long enough.
+        assert!(wa(&mut w, &[("a", "n", State::Working, t0)], t0 + 41 * 60, 10).is_empty());
+        assert!(wa(&mut w, &[("a", "n", State::NeedsYou, t0 + 42 * 60)], t0 + 43 * 60, 10).is_empty());
+        assert_eq!(wa(&mut w, &[("a", "n", State::NeedsYou, t0 + 42 * 60)], t0 + 54 * 60, 10), vec!["agentVIEW: n needs you (12 min)"]);
+        // A change from needs you to stuck is a new wait; working, idle, stopped and refused never alert.
+        assert_eq!(wa(&mut w, &[("a", "n", State::Stuck, t0)], t0 + 55 * 60, 10), vec!["agentVIEW: n looks stuck (55 min)"]);
+        for st in [State::Working, State::Idle, State::Stopped, State::Refused] { assert!(wa(&mut w, &[("b", "m", st, t0)], t0 + 99 * 60, 10).is_empty()); }
+        // The setting changes the threshold.
+        let mut w = WaitAlerts::default();
+        assert!(wa(&mut w, &[("a", "n", State::Stuck, t0)], t0 + 59, 1).is_empty());
+        assert_eq!(wa(&mut w, &[("a", "n", State::Stuck, t0)], t0 + 60, 1).len(), 1);
+    }
+    #[test] fn wait_alert_rate_cap_is_six_per_ten_minutes_and_held_alerts_go_out_later() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        let ids: Vec<String> = (0..9).map(|i| format!("s{i}")).collect();
+        let rows: Vec<_> = ids.iter().map(|id| (id.as_str(), id.as_str(), State::NeedsYou, t0)).collect();
+        assert_eq!(wa(&mut w, &rows, t0 + 600, 10).len(), 6);
+        assert!(wa(&mut w, &rows, t0 + 900, 10).is_empty(), "still inside the 10-minute window");
+        let later = wa(&mut w, &rows, t0 + 1200, 10);
+        assert_eq!(later.len(), 3, "the held three go out once the window has passed");
+        assert!(wa(&mut w, &rows, t0 + 3000, 10).is_empty(), "and none twice");
+    }
+    #[test] fn wait_alert_per_tick_budget_holds_the_rest_for_later_ticks_and_sends_each_once() {
+        let mut w = WaitAlerts::default();
+        let t0 = 1_000_000;
+        let ids: Vec<String> = (0..8).map(|i| format!("s{i}")).collect();
+        let rows: Vec<_> = ids.iter().map(|id| (id.as_str(), id.as_str(), State::NeedsYou, t0)).collect();
+        let mut got: Vec<String> = Vec::new();
+        // No room this tick (the send list is already full): nothing is marked as sent.
+        assert!(wait_alerts(&mut w, &rows, t0 + 600, 10, 0).is_empty());
+        // Then 2 a tick, a tick every 30 s; the rate cap (6 in 10 minutes) holds the last two until the window has passed.
+        for k in 1..=40 {
+            let out = wait_alerts(&mut w, &rows, t0 + 600 + k * 30, 10, 2);
+            assert!(out.len() <= 2, "never more than the budget");
+            got.extend(out);
+        }
+        let mut names: Vec<String> = got.iter().map(|m| m.split(' ').nth(1).unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ids, "every waiting session alerted exactly once");
+    }
+    #[test] fn wait_alert_text_is_name_and_state_only() {
+        let long = format!("{}\n\u{7}tail", "x".repeat(100));
+        let t = wait_text(&long, State::NeedsYou, 12);
+        assert_eq!(t, format!("agentVIEW: {} needs you (12 min)", "x".repeat(80)));
+        assert!(!t.chars().any(char::is_control));
+        assert_eq!(wait_text("kz", State::Stuck, 30), "agentVIEW: kz looks stuck (30 min)");
+        // Only the name, the state and the minutes: nothing from the reason or the terminal line is ever passed in.
+        let mut w = WaitAlerts::default();
+        let m = wa(&mut w, &[("id-1", "demo · coordinator · Claude", State::NeedsYou, 0)], 900, 10);
+        assert_eq!(m, vec!["agentVIEW: demo · coordinator · Claude needs you (15 min)"]);
+    }
+    #[test] fn wait_setting_parses_and_falls_back() {
+        assert_eq!(parse_wait(""), (None, 10));
+        assert_eq!(parse_wait("auto 25"), (None, 25));
+        assert_eq!(parse_wait("on 1"), (Some(true), 1));
+        assert_eq!(parse_wait("off 120"), (Some(false), 120));
+        assert_eq!(parse_wait("on 0"), (Some(true), 10));
+        assert_eq!(parse_wait("on 121"), (Some(true), 10));
+        assert_eq!(parse_wait("yes x"), (None, 10));
     }
     #[test] fn names_are_cleaned() { assert_eq!(clean_name("a\nb\u{7}c"), "abc"); assert_eq!(clean_name(&"x".repeat(200)).len(), 80); }
 }

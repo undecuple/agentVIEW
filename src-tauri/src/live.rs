@@ -362,9 +362,10 @@ impl LiveState {
     }
     /// Activity for the background notifier. Never blocks a terminal action: it returns None when the manager is busy,
     /// not opened yet (no session was ever used in this run) or the workspace is closing.
-    pub fn peek_activity(&self)->Option<Vec<agent_app_sessions::Activity>>{
+    /// With `states`, also the live_states view of the same roster (the wait alert); both are read after the lock is released.
+    pub fn peek_activity(&self,states:bool)->Option<(Vec<agent_app_sessions::Activity>,Vec<super::attention::SessionState>)>{
         if self.closing.load(Ordering::Acquire){return None;}
         let list={let mut guard=self.manager.try_lock().ok()?;guard.as_mut()?.probes(&usage_roots()).ok()?};
-        with_tails(|t|agent_app_sessions::activities(&list,t)).ok()
+        with_tails(|t|(agent_app_sessions::activities(&list,t),if states{super::attention::states(&list,t)}else{Vec::new()})).ok()
     }
 }

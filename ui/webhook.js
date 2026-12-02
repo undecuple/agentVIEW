@@ -24,7 +24,7 @@
     $('hook-table').hidden=!s.hooks.length;
     $('hook-state').textContent=(s.hooks.length?`${s.hooks.length} destination(s).`:'No destinations yet.')+(lastText?` ${lastText}.`:'');
   }
-  async function run(cmd,args){try{show(await invoke(cmd,args));return true;}catch(e){$('hook-state').textContent=String(e);return false;}}
+  async function run(cmd,args){try{show(await invoke(cmd,args));if(cmd!=='webhook_status')window.dispatchEvent(new Event('agentview:channels'));return true;}catch(e){$('hook-state').textContent=String(e);return false;}}
   const load=()=>run('webhook_status');
   async function test(id){$('hook-state').textContent='Sending…';try{$('hook-state').textContent=await invoke('webhook_test',{id});}catch(e){$('hook-state').textContent=String(e);}}
   $('hook-save').onclick=async()=>{
@@ -63,8 +63,21 @@
     $('desk-state').textContent=!s.available?'notify-send was not found on this computer (it comes with libnotify).':(s.last||(s.enabled?'On.':'Off.'));
   }
   async function run(a){try{show(await invoke('desktop_notify',a));}catch(e){$('desk-state').textContent=String(e);}}
-  $('desk-on').onchange=()=>run({enabled:$('desk-on').checked});
+  $('desk-on').onchange=async()=>{await run({enabled:$('desk-on').checked});window.dispatchEvent(new Event('agentview:channels'));};
   $('desk-test').onclick=()=>run({test:true});
+  AppNav.onShow('settings',()=>run({}));
+})();
+(() => {
+  const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
+  function show(s){
+    $('wait-on').checked=s.enabled;$('wait-min').value=String(s.minutes);
+    const ch=[s.desktop&&'desktop notifications',s.webhooks&&`${s.webhooks} webhook destination${s.webhooks===1?'':'s'}`].filter(Boolean).join(' and ');
+    $('wait-state').textContent=!s.enabled?'Off.':ch?`On: after ${s.minutes} min, through ${ch}.`:'On, but no channel is on: switch on desktop notifications or a webhook destination with "An agent is waiting for me".';
+  }
+  async function run(a){try{show(await invoke('wait_alert',a));}catch(e){$('wait-state').textContent=String(e);}}
+  $('wait-on').onchange=()=>run({enabled:$('wait-on').checked});
+  $('wait-min').onchange=()=>{const n=Number($('wait-min').value);if(Number.isInteger(n)&&n>=1&&n<=120)run({minutes:n});else $('wait-state').textContent='Choose 1 to 120 minutes.';};
+  window.addEventListener('agentview:channels',()=>run({}));
   AppNav.onShow('settings',()=>run({}));
 })();
 (() => {
