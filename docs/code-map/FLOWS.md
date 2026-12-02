@@ -144,7 +144,7 @@ sequenceDiagram
   H->>F: append one JSON line (or rewrite claude-limits.json)
   M->>F: read new complete lines only (symlinks refused, caps, redaction)
   M->>M: also compares session activity (quiet 10 min, ended, started) and plan-limit percentages against the saved threshold
-  M->>M: wait alert (when on): live_states rows that stayed needs_you or stuck for N minutes, once per wait, at most 6 per 10 min
+  M->>M: wait alert (when on): live_states rows that stayed needs_you or stuck for N minutes, once per wait (marked only after a channel accepted it; a failure is tried again after 1, 2, 4 min, 4 tries at most), at most 6 per 10 min
   M->>M: dedupe, then record in memory (needs-you list, timeline)
   M->>N: desktop notification (if switched on) and webhooks that chose the event
   UI->>M: attention_list, timeline_list, claude_limits_status (read only)
