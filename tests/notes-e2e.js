@@ -11,7 +11,7 @@
     $('show-notes').click();
     await until(()=>!$('notes').hidden,'notes page');
     { // Built-in role onboarding
-      assert($('onb-role').options.length===16&&$('onb-role').querySelectorAll('optgroup').length===3,'sixteen built-in documents in three groups (roles, slash commands, workflow scripts)');
+      assert($('onb-role').options.length===17&&$('onb-role').querySelectorAll('optgroup').length===3,'seventeen built-in documents in three groups (roles, slash commands, workflow scripts)');
       $('onb-role').value='coordinator';$('onb-role').dispatchEvent(new Event('change'));
       assert($('onb-doc').value.startsWith('# Role: Project coordinator')&&$('onb-doc').value.includes('CLAUDE.md')&&!$('onb-doc').value.includes('{RULES}'),'document names the Claude rules file');
       assert($('onb-prompt').value.includes('coordinator')&&!/[\r\n]/.test($('onb-prompt').value)&&$('onb-prompt').value.length<=4000,'prompt is a single line');
@@ -19,6 +19,9 @@
       assert($('onb-doc').value.includes('AGENTS.md')&&!$('onb-doc').value.includes('CLAUDE.md'),'document switches to the Codex rules file');
       $('onb-role').value='wf-review';$('onb-role').dispatchEvent(new Event('change'));
       assert($('onb-doc').value.startsWith('export const meta = {')&&$('onb-project').hidden&&$('onb-prompt').value===''&&/\.claude\/workflows\/review-changes\.js/.test($('onb-note').textContent),'a workflow script shows its target path and has no project-save button');
+      $('onb-role').value='agentview-brief';$('onb-role').dispatchEvent(new Event('change'));
+      assert($('onb-doc').value.startsWith('# agentVIEW brief for agents')&&$('onb-project').hidden&&$('onb-for').disabled&&!$('onb-copy-prompt').disabled,'the agent brief has no project-save button and no rules-file choice');
+      $('onb-copy').click();assert(!/Save it as/.test($('onb-note').textContent),'copying the agent brief does not say to save it as a rules file');
       $('onb-role').value='cmd-handoff';$('onb-role').dispatchEvent(new Event('change'));
       assert($('onb-doc').value.startsWith('---\ndescription:')&&$('onb-doc').value.includes('$ARGUMENTS'),'a slash command has front matter and takes arguments');
       $('onb-role').value='coordinator';$('onb-role').dispatchEvent(new Event('change'));$('onb-for').value='AGENTS.md';$('onb-for').dispatchEvent(new Event('change'));

@@ -267,15 +267,22 @@ pub fn fill_tokens(rows: &mut [Task], root: Option<&Path>) {
 #[derive(Serialize)]
 pub struct TasksStatus { file: String, snippet: String, exists: bool, size: u64, last_at: Option<i64>, tokens_note: String }
 
+/// The UserPromptSubmit and Stop hook commands the snippet carries for log file `p`.
+/// The start hook keeps only the first line of the prompt, at most 200 characters; the app cuts it to 80 and redacts it again.
+pub(crate) fn hook_commands(p: &str) -> (String, String) {
+    (super::hooksignal::guarded_append(p, START_FILTER), super::hooksignal::guarded_append(p, END_FILTER))
+}
+/// The jq filters of the UserPromptSubmit (start) and Stop (end) hooks.
+pub(crate) const START_FILTER: &str = r#"{t:(now|floor),s:.session_id,c:.cwd,tp:.transcript_path,k:"start",m:(((.prompt // "")|split("\n")[0] // "")|.[0:200])}"#;
+pub(crate) const END_FILTER: &str = r#"{t:(now|floor),s:.session_id,c:.cwd,tp:.transcript_path,k:"end"}"#;
+
 #[tauri::command]
 pub fn tasks_status(window: tauri::WebviewWindow) -> Result<TasksStatus, String> {
     super::authorized(&window)?;
     let path = file()?;
     let p = path.to_string_lossy().into_owned();
     if !super::hooksignal::snippet_safe(&p) { return Err("The signals folder path has characters the snippet cannot carry safely".into()); }
-    // The hook keeps only the first line of the prompt, at most 200 characters; the app cuts it to 80 and redacts it again.
-    let start = format!("jq -c '{{t:(now|floor),s:.session_id,c:.cwd,tp:.transcript_path,k:\"start\",m:(((.prompt // \"\")|split(\"\\n\")[0] // \"\")|.[0:200])}}' >> \"{p}\"");
-    let end = format!("jq -c '{{t:(now|floor),s:.session_id,c:.cwd,tp:.transcript_path,k:\"end\"}}' >> \"{p}\"");
+    let (start, end) = hook_commands(&p);
     let snippet = serde_json::to_string_pretty(&serde_json::json!({"hooks": {
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": start}]}],
         "Stop": [{"hooks": [{"type": "command", "command": end}]}]}})).map_err(|_| "snippet failed")?;

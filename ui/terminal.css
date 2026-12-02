@@ -275,3 +275,21 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 :root[data-theme] #home .page-head h2::before{content:none}
 @keyframes home-pulse{50%{opacity:.25}}
 @media (forced-colors:active){:root[data-theme] .home-row:focus{outline:2px solid Highlight}}
+/* Claude config › Integration: one line per integration, state = dot + word (green installed, plain partial, dim not installed; never amber, never primary) */
+.int-line{margin:4px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#int-table{table-layout:fixed;width:100%;font-size:12px;margin:4px 0 8px}
+#int-table th{padding:0 8px;height:24px;text-align:left}
+#int-table th:nth-child(1){width:20ch}#int-table th:nth-child(2){width:24ch}#int-table th:nth-child(4){width:22ch}
+:root[data-theme] .int-row td:last-child{overflow:visible;text-align:right}
+:root[data-theme] .int-row td{height:27px;padding:0 8px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;border-top:1px solid var(--line)}
+:root[data-theme] .int-row button{min-height:22px;padding:0 8px;font-size:12px;line-height:20px}
+.int-row[data-state=installed] .int-state{color:var(--green)}
+.int-row[data-state=partial] .int-state{color:var(--text)}
+.int-row[data-state=missing] .int-state,.int-detail{color:var(--muted)}
+.int-dot{display:inline-block;width:1.4em}
+.int-how{margin:0 0 4px;font-size:12px}
+.int-brief-head{display:flex;align-items:center;gap:8px;min-height:28px;margin-top:8px;font-size:12px}
+.int-brief-head h3{margin:0}
+:root[data-theme] .int-brief-head button{min-height:24px;padding:2px 8px;font-size:12px;margin-left:auto}
+.int-brief{margin:4px 0 0;padding:8px;border-top:1px solid var(--line);white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;color:var(--text)}
+.int-brief:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:-1px}

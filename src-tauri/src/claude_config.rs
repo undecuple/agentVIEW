@@ -23,7 +23,10 @@ fn file() -> Option<PathBuf> {
 /// Command name only: the first word, then its file name. Inline arguments or KEY=value text never show.
 pub(crate) fn base(s: &str) -> String {
     let first = s.split_whitespace().next().unwrap_or("");
-    if first.contains('=') { return String::new(); } // a KEY=value word is never shown
+    // Only a literal executable path (letters, digits and `. _ - + / ~ @ :`) gives a name. A word with anything a shell interprets
+    // (redirection, pipe, `;`, `&`, `$`, backquote, parentheses, quotes, globs, a KEY=value assignment) or a control character is not
+    // just a program name, and text attached to it could be private, so nothing is shown for it.
+    if first.is_empty() || !first.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+' | b'/' | b'~' | b'@' | b':')) { return String::new(); }
     first.rsplit('/').next().unwrap_or("").chars().take(60).collect()
 }
 /// Host name only: no scheme, user info, port-less path, query or fragment.
@@ -84,5 +87,10 @@ mod tests {
         assert_eq!(base("/usr/bin/tool"), "tool");
         assert_eq!(base("tool --token=SECRET KEY=VALUE"), "tool");
         assert_eq!(base("KEY=SECRET tool"), "");
+        assert_eq!(base("~/bin/my-hook.sh arg"), "my-hook.sh");
+        // shell text attached to the first word: nothing is shown, so nothing after the program can leak
+        for cmd in ["./audit-hook>private-log", "tool;SECRET", "a|b", "x&y", "$HOME/bin/x", "`x`", "x$(y)", "(x)", "\"/bin/x\"", "'/bin/x'", "x<y", "f*", "a\\b"] {
+            assert_eq!(base(cmd), "", "{cmd}");
+        }
     }
 }

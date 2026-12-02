@@ -15,11 +15,29 @@ cat > "$run/claude.json" <<JSON
 JSON
 tok="Bearer abcdefghijkl""mnopqrstuvwxyz012345"   # assembled at run time
 mkdir -p "$run/claudedir/skills/demo-skill" "$run/claudedir/commands" "$run/claudedir/agents"
-cat > "$run/claudedir/settings.json" <<JSON
-{"permissions":{"allow":["Bash(git status)","Bash(curl -H 'Authorization: $tok' x)"],"deny":["Read(./.env)"],"defaultMode":"acceptEdits"},
- "hooks":{"Notification":[{"matcher":"permission_prompt","hooks":[{"type":"command","command":"/usr/bin/notify-tool --token SECRET-HOOK-ARG"}]}]},
- "env":{"API_TOKEN":"SECRET-ENV-VALUE"},"model":"synthetic-model","apiKeyHelper":"/bin/helper SECRET-HELPER"}
-JSON
+# Hooks: waiting signals installed in the current (symlink-guarded) shape; files only named (a comment, another folder) -> partial;
+# tasks start in the earlier unguarded shape (installed) but the Stop filter lacks t -> partial with only Stop missing.
+# A redirection glued to a program name must not show in Settings. settings.local.json is a symlink to a file outside the folder.
+python3 -I - "$run" "$tok" <<'PY'
+import json, sys
+run, tok = sys.argv[1], sys.argv[2]
+sig = run + "/data/signals/"
+notify = '{t:(now|floor),s:.session_id,c:.cwd,k:(.notification_type // ""),m:(.message // "")}'
+start = '{t:(now|floor),s:.session_id,c:.cwd,tp:.transcript_path,k:"start",m:(((.prompt // "")|split("\\n")[0] // "")|.[0:200])}'
+end_no_t = '{s:.session_id,c:.cwd,tp:.transcript_path,k:"end"}'
+cmd = lambda c: {"type": "command", "command": c}
+settings = {"permissions": {"allow": ["Bash(git status)", f"Bash(curl -H 'Authorization: {tok}' x)"], "deny": ["Read(./.env)"], "defaultMode": "acceptEdits"},
+  "hooks": {"Notification": [{"matcher": "permission_prompt", "hooks": [cmd("/usr/bin/notify-tool --token SECRET-HOOK-ARG"), cmd("./audit-hook>SECRET-REDIRECT")]},
+                             {"hooks": [cmd(f'f="{sig}claude-notify.jsonl"; [ -L "$f" ] || jq -c \'{notify}\' >> "$f"')]}],
+    "PostToolUse": [{"matcher": "Read|Write|Edit|MultiEdit|NotebookEdit", "hooks": [cmd("/usr/bin/other-tool SECRET-FILES-ARG # claude-files.jsonl"),
+                                                                              cmd("jq -c . >> /synthetic/signals/claude-files.jsonl")]}],
+    "UserPromptSubmit": [{"hooks": [cmd(f'jq -c \'{start}\' >> "{sig}claude-tasks.jsonl"')]}],
+    "Stop": [{"hooks": [cmd(f'jq -c \'{end_no_t}\' >> "{sig}claude-tasks.jsonl"')]}]},
+  "env": {"API_TOKEN": "SECRET-ENV-VALUE"}, "model": "synthetic-model", "apiKeyHelper": "/bin/helper SECRET-HELPER"}
+open(run + "/claudedir/settings.json", "w").write(json.dumps(settings))
+open(run + "/shared-settings.json", "w").write(json.dumps({"permissions": {"allow": ["Bash(SECRET-LINKED-RULE)"]}}))
+PY
+ln -s "$run/shared-settings.json" "$run/claudedir/settings.local.json"
 printf -- '---\nname: demo-skill\ndescription: Summarises synthetic text\n---\nBody SECRET-BODY\n' > "$run/claudedir/skills/demo-skill/SKILL.md"
 printf -- '---\ndescription: Deploy the synthetic thing\n---\nrun SECRET-BODY\n' > "$run/claudedir/commands/deploy.md"
 printf -- '---\nname: reviewer\ndescription: Reviews synthetic code\nmodel: synthetic-small\ntools: Read, Grep\n---\nSECRET-BODY\n' > "$run/claudedir/agents/reviewer.md"

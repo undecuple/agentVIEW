@@ -89,7 +89,7 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Mailbox | `mailbox_status`, `mailbox_list` | mailbox.rs | A | snippets for sending to and receiving from the agent mailbox (one JSONL file in the app's `mailbox/` folder, read-only for the app); recent messages |
 | Desktop notify | `desktop_notify` | notify.rs | A | read, switch on or off, or test one fixed `notify-send` call; flag file in the app data folder |
 | Wait alert | `wait_alert` | notify.rs | A | read or set the "session waits for you" alert (off until switched on, 1-120 minutes); flag file in the app data folder |
-| Claude settings | `claude_settings_view`, `claude_inventory` | claude_settings.rs | A | read-only permissions, hooks, env names; skills, commands and agents (names and descriptions) |
+| Claude settings | `claude_settings_view`, `claude_inventory` | claude_settings.rs | A | read-only permissions, hooks, env names; settings files opened relative to the folder, never through a symlink, never blocking; `integration: true` returns only fixed per-hook fields (event, source, integration, installed); skills, commands and agents (names and descriptions) |
 | Claude memory and history | `claude_memory_list`, `claude_memory_read`, `claude_sessions_list` | claude_memory.rs | A | read-only memory notes, CLAUDE.md and AGENTS.md (allow-list and deny names apply); past-session file names, sizes and times only |
 | Time | `time_report` | timelog.rs | A | per-project running and active time from the app's own daily totals |
 | Notifications | `webhook_status`, `webhook_save`, `webhook_clear`, `webhook_test` | notify.rs | A | up to five https webhook destinations with events (addresses never returned to the page); fixed `curl` call; test message |
