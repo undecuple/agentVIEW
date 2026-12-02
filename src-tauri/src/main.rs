@@ -40,6 +40,16 @@ mod background;
 
 struct WorkspaceState(std::result::Result<Mutex<Store>, String>);
 
+const WORKSPACE_TITLE: &str = "agentVIEW · Agent workspace";
+/// The window title the workspace page may set: the plain title, or "(N) " before it when N sessions need you (1 to 999).
+/// Anything else the page's document title says is ignored, so page content can never rename the window.
+fn page_title(title: &str) -> Option<&str> {
+    if title == WORKSPACE_TITLE { return Some(title); }
+    let rest = title.strip_prefix('(')?;
+    let (n, tail) = rest.split_once(") ")?;
+    (tail == WORKSPACE_TITLE && (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0')).then_some(title)
+}
+
 fn authorized(window: &tauri::WebviewWindow) -> Result<(), String> {
     let url = window.url().map_err(|_| "Unavailable window")?;
     if agent_app_workspace::trusted_window(window.label(), url.as_str()) { Ok(()) }
@@ -198,6 +208,13 @@ fn main() {
                 if let Some(window)=_ctx.app_handle().get_webview_window("workspace"){let _=window.close();}
                 return Response::builder().header("Content-Type","text/plain").body(b"closing".to_vec()).unwrap();
             }
+            // The native window title as the window manager sees it, for the title checks (the page can only see document.title).
+            #[cfg(feature="workspace-e2e")]
+            if req.uri().path()=="/__workspace-title.js" {
+                let title=_ctx.app_handle().get_webview_window("workspace").and_then(|w|w.title().ok()).unwrap_or_default();
+                return Response::builder().header("Content-Type","text/javascript").header("Cache-Control","no-store")
+                    .body(format!("window.__nativeTitle={};",serde_json::to_string(&title).unwrap_or_default()).into_bytes()).unwrap();
+            }
             #[cfg(feature="workspace-e2e")]
             if let Some(r) = workspace_e2e::intercept(&req) { return r; }
             let valid = req.uri().host()==Some("localhost") && req.uri().port().is_none() && req.uri().query().is_none();
@@ -239,7 +256,12 @@ fn main() {
             build_viewer(app.handle(), "viewer://localhost/__e2e")?;
             #[cfg(any(not(feature="e2e"),feature="workspace-e2e"))]
             WebviewWindowBuilder::new(app,"workspace",WebviewUrl::External("workspace://localhost/".parse().unwrap()))
-                .title("agentVIEW · Agent workspace").inner_size(workspace_width(),1000.0)
+                .title(WORKSPACE_TITLE).inner_size(workspace_width(),1000.0)
+                // "(N) agentVIEW" while N sessions need you: the page sets its document title, this copies only that form.
+                .on_document_title_changed(|window, title| {
+                    if window.state::<live::LiveState>().is_closing() { return; }
+                    if let Some(t) = page_title(&title) { let _ = window.set_title(t); }
+                })
                 .on_new_window(|_,_| NewWindowResponse::Deny)
                 .on_navigation(|u| agent_app_workspace::trusted_window("workspace",u.as_str()))
                 .build()?;
@@ -251,4 +273,18 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build")
         .run(|_app, event| { if matches!(event, tauri::RunEvent::Exit) { background::cleanup(); } });
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::page_title;
+    #[test] fn only_the_count_form_is_copied() {
+        assert_eq!(page_title("agentVIEW · Agent workspace"), Some("agentVIEW · Agent workspace"));
+        assert_eq!(page_title("(3) agentVIEW · Agent workspace"), Some("(3) agentVIEW · Agent workspace"));
+        assert_eq!(page_title("(120) agentVIEW · Agent workspace"), Some("(120) agentVIEW · Agent workspace"));
+        for bad in ["", "(0) agentVIEW · Agent workspace", "(1000) agentVIEW · Agent workspace", "(x) agentVIEW · Agent workspace",
+                    "(1)agentVIEW · Agent workspace", "(1) agentVIEW · Agent workspace!", "Login required", "(-1) agentVIEW · Agent workspace"] {
+            assert_eq!(page_title(bad), None, "{bad}");
+        }
+    }
 }

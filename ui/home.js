@@ -1,21 +1,16 @@
 'use strict';
 // Board, the home page: who needs you now. One row per registered session from `live_states` (terminal tail and session
-// log, no hooks needed), waiting sessions first. Rows are patched in place by data-id; one read every 5 s while the Board
-// is shown and the window is visible. It only reads: opening a row shows that session's tab, nothing is typed or sent.
+// log, no hooks needed), waiting sessions first. Rows are patched in place by data-id; the read is the shared one in
+// states.js (every 5 s while the Board or Sessions is shown and the window is visible), so the tabs show the same states. It only reads: opening a row shows that session's tab, nothing is typed or sent.
 (() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
-  const ORDER=['needs_you','stuck','working','idle','stopped','refused'];
-  // Status language shared with the tabs: a dot (filled = active, hollow = quiet, ✕ = cannot start) and always a word.
-  const NAME={needs_you:'needs you',stuck:'stuck',working:'working',idle:'idle',stopped:'stopped',refused:"can't start"};
-  const DOT={needs_you:'●',stuck:'●',working:'●',idle:'○',stopped:'○',refused:'✕'};
-  let rows=null,resumable=0,error='',timer=null,reading=null,last=null;
+  // The status language (words, dots, order) and the one live_states read are shared with the tabs and the switcher (states.js).
+  const S=window.AppStates,NAME=S.NAME,DOT=S.DOT;
+  let rows=null,resumable=0,error='',last=null,roster=null;
   const shown=()=>!$('home').hidden;
-  const dur=s=>s<60?`${s}s`:s<3600?`${Math.floor(s/60)}m`:s<172800?`${Math.floor(s/3600)}h`:`${Math.floor(s/86400)}d`;
-  const rank=r=>{const i=ORDER.indexOf(r.state);return i<0?ORDER.indexOf('working'):i;};
-  // Waiting longest first inside a state, then by name, so rows do not jump between reads.
-  const sorted=list=>[...list].sort((a,b)=>rank(a)-rank(b)||a.since-b.since||a.label.localeCompare(b.label));
+  const sorted=S.sorted;
   const set=(el,text)=>{if(el.textContent!==text)el.textContent=text;};
-  const waiting=()=>sorted(rows||[]).filter(r=>r.state==='needs_you');
+  const waiting=()=>S.waiting();
   function open(id,key){last=id;if(window.AppLive)AppLive.open(id,key);}
   function row(id){
     const tr=document.createElement('tr');tr.dataset.id=id;tr.tabIndex=0;tr.className='home-row';
@@ -29,23 +24,24 @@
     return tr;
   }
   function render(){
-    const body=$('home-body'),list=sorted(rows||[]),now=Math.floor(Date.now()/1000),focused=document.activeElement;
-    const count=s=>list.filter(r=>r.state===s).length;
-    if(window.AppNav)AppNav.setCount('board',count('needs_you'));
+    rows=S.rows;error=S.error;
     if(!shown())return;
+    const body=$('home-body'),list=sorted(rows||[]),focused=document.activeElement;
+    const count=s=>list.filter(r=>r.state===s).length;
     counts(rows?[['needs_you',count('needs_you'),'need you'],['working',count('working'),'working'],['stopped',count('stopped'),'stopped']]:[]);
     const empty=error?'Session states could not be read — open the Board again to retry'
       :rows&&!rows.length?'No sessions yet — + New session on the Sessions page':'';
     set($('home-empty'),empty);$('home-empty').title=error;$('home-empty').hidden=!empty;$('home-table').hidden=!list.length;
-    // Offered exactly when the Sessions page's Resume all would offer something (the same filter, from live.js).
-    $('home-resume').hidden=!resumable;set($('home-resume'),`Resume all (${resumable})`);
+    renderResume();
     const keep=new Set(list.map(r=>r.id));
     for(const tr of [...body.children])if(!keep.has(tr.dataset.id))tr.remove();
     list.forEach((r,i)=>{
       const tr=[...body.children].find(x=>x.dataset.id===r.id)||row(r.id),[st,name,idle,line]=tr.children;
       const state=NAME[r.state]?r.state:'working';
       tr.dataset.state=state;set(st.children[0],DOT[state]);set(st.children[1],NAME[state]);set(name,r.label);
-      set(idle,state==='working'?'—':dur(Math.max(0,now-r.since)));
+      // The dot pulses once when the session enters needs you, not again when the Board is shown later.
+      st.children[0].classList.toggle('pulse',S.fresh(r.id));
+      set(idle,state==='working'?'—':S.dur(Math.max(0,Math.floor(Date.now()/1000)-r.since)));
       set(line,[...((r.last_line_redacted||'').trim()||'—')].slice(0,80).join(''));
       const since=new Date(r.since*1000).toLocaleString(),tip=`${NAME[state]} since ${since}: ${r.reason}`;
       if(tr.title!==tip){tr.title=tip;tr.setAttribute('aria-label',`${r.label}, ${NAME[state]}, ${r.reason}. Enter opens its terminal.`);}
@@ -58,20 +54,18 @@
     const el=$('home-counts'),key=JSON.stringify(parts);if(el.dataset.key===key)return;el.dataset.key=key;el.replaceChildren();
     parts.forEach(([state,n,word],i)=>{if(i)el.append(' · ');const b=document.createElement('span');b.className='home-count';b.dataset.state=state;b.textContent=String(n);el.append(b,` ${word}`);});
   }
+  // Offered exactly when the Sessions page's Resume all would offer something (the same filter, from live.js).
+  function renderResume(){$('home-resume').hidden=!resumable;set($('home-resume'),`Resume all (${resumable})`);}
   function note(text){const el=$('home-counts');el.dataset.key='';el.textContent=text;}
-  // One live_states read (plus the roster, for the Resume all filter); concurrent callers share it.
-  function read(){
-    return reading||(reading=Promise.all([invoke('live_states'),invoke('live_snapshot').catch(()=>null)]).then(([list,roster])=>{
-      rows=Array.isArray(list)?list:[];error='';
-      if(Array.isArray(roster)&&window.AppLive?.resumable)resumable=roster.filter(AppLive.resumable).length;
-    },e=>{error=String(e);}).finally(()=>{reading=null;render();}));
+  // The roster (for the Resume all filter) is read with each state read while the Board is shown; concurrent callers share it.
+  // The state rows are painted as soon as the states arrive; only Resume all waits for the roster.
+  function readRoster(){
+    return roster||(roster=invoke('live_snapshot').then(list=>{if(Array.isArray(list)&&window.AppLive?.resumable)resumable=list.filter(AppLive.resumable).length;},()=>{}).finally(()=>{roster=null;}));
   }
-  function tick(){if(!document.hidden&&shown())read();}
-  function start(){stop();read();timer=setInterval(tick,5000);}
-  function stop(){clearInterval(timer);timer=null;}
-  AppNav.onShow('board',start);
-  window.addEventListener('agentview:navigate',e=>{if(e.detail!=='board')stop();});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&shown())read();});
+  const resumeLater=()=>readRoster().then(()=>{if(shown())renderResume();});
+  function read(){return Promise.all([S.read(),shown()?resumeLater():null]);}
+  S.subscribe(()=>{render();if(shown())resumeLater();});
+  AppNav.onShow('board',()=>{render();resumeLater();});
   $('home-resume').onclick=()=>{if(window.AppLive)AppLive.resumeAll();};
   // The next session that needs you after the given id (the row focused, or the one opened last), wrapping around; the
   // first waiting session when that id is not waiting. Null when nothing waits.
@@ -96,5 +90,5 @@
     if(r)open(r.id);else AppNav.navigate('board');
   },true);
   // Keeps the sidebar badge current while another page is shown (called from navcounts.js on its 20 s tick).
-  window.AppBoard={badge(){if(!shown()&&!document.hidden)return read();}};
+  window.AppBoard={badge(){return S.background();}};
 })();

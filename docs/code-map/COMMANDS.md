@@ -51,7 +51,7 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | | `docs_remove` | docshare.rs | A | stop sharing; never touches the shared files |
 | | `docs_read` | docshare.rs | | read one shared text file (256 KB cap, no binary, no images), rendered by the safe renderer |
 | | `live_activity` | live.rs | M | per-session state, byte counters, latest tool name; logs are read after the manager lock is released, from a byte-offset cache |
-| | `live_states` | live.rs, attention.rs | M | per session: needs_you, working, idle, stuck, stopped or refused, since, a short reason and, for needs_you only, the question on screen as one redacted line (at most 80 characters); from the terminal tail, the provider log tail, the process and hook lines matched by session id; when unsure, working |
+| | `live_states` | live.rs, attention.rs | M | per session: needs_you, working, idle, stuck, stopped or refused, since, a short reason and, for needs_you only, the question on screen as one redacted line (at most 80 characters); with the `generation` and `status` of the roster it was read from; from the terminal tail, the provider log tail, the process and hook lines matched by session id; when unsure, working |
 | | `live_stop_all` | live.rs | M | stops every running session |
 | | `live_start` | live.rs | M | spawns the CLI in a pseudo-terminal |
 | | `live_read` | live.rs | M | reads terminal output (base64); while the same launch runs, no roster refresh or query, and the bytes are copied outside the manager lock |

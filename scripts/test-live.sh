@@ -48,11 +48,11 @@ c=sqlite3.connect(sys.argv[1]);c.execute("UPDATE sessions SET status='interrupte
 print("simulated crash:",c.execute("SELECT count(*) FROM sessions WHERE status='interrupted'").fetchone()[0],"sessions interrupted")
 PY
   fi
-  timeout --kill-after=10 60 xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
+  timeout --kill-after=10 120 xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
     "$1" > "$2" 2>&1 & pid=$!
     trap '\''kill "$pid" 2>/dev/null || true'\'' EXIT
-    for i in {1..400}; do
-      for page in usage usage-daily tabs board-dark board-light board-papercolor-light board-papercolor-dark; do
+    for i in {1..1000}; do
+      for page in usage usage-daily tabs board-dark board-light board-papercolor-light board-papercolor-dark live-papercolor-dark live-papercolor-light switcher-papercolor-dark switcher-papercolor-light; do
         if grep -q "WORKSPACE_E2E capture=$page" "$2" && [ ! -e "${3%.png}-$page.png" ]; then import -window root "${3%.png}-$page.png"; fi
       done
       if grep -q "WORKSPACE_E2E phase=" "$2"; then import -window root "$3"; break; fi

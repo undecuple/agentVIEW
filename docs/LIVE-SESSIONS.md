@@ -174,7 +174,11 @@ collapse or bar change:
   width and the strip scrolls sideways. `▾ all` lists every session with its state, `⌕` (or Ctrl+K) opens the
   switcher, and `+` opens the New session drop-down (Inspect, Register project, role templates). The drop-down
   starts closed; Esc or a click outside closes it. `☰ list` shows a one-line-per-session list beside the terminal.
-- **Session bar**: dot, name, state and provider, then copy selection, copy the last 100 lines, copy all, paste,
+  While any session needs you, an amber `● N need you` button sits at the left of the strip; each click opens the
+  next session that needs you (the Board's order). It is hidden at 0. Pressed with Enter, the held key does not reach
+  that session's terminal (see Held keys below), so it cannot answer the waiting prompt.
+- **Session bar**: one 28 px line: dot, name, state and provider (cut with an ellipsis when narrow), then a short-lived
+  status such as "Copied 100 lines" after a rule, then copy selection, copy the last 100 lines, copy all, paste,
   prompt chips, Start (only while stopped), Stop process and `⋯`. The `⋯` menu holds Rename, Resume saved ID,
   Changes, the session identity, Remote Control, copy-on-select and Remove project. Turning Remote Control on and
   removing a project still ask for a confirmation, which shows the full explanation. When the terminal column is
@@ -186,16 +190,24 @@ collapse or bar change:
 - **Quick prompts** are chips under the bar, shown only after pressing `prompts`. A chip pastes its text; it never
   presses Enter.
 - **Switcher**: Ctrl+K anywhere except inside a terminal (where Ctrl+K reaches the CLI) and the Notes page (its own
-  page jump). Type to filter, Up/Down to move, Enter opens that session's tab, Esc closes. It sends nothing. While it
-  is open it keeps reading the roster and redraws when a session changes; the highlight stays on the same session
-  when that reorders the list. While the switcher or any other dialog is open, the page and tab shortcuts
-  (Ctrl+PgUp/PgDn, Alt+1..9, Alt+0, Ctrl+Shift+J) do nothing.
-- **Held keys**: a key that opens a session or pastes into it (Enter or Space on a tab, a session-list row or a prompt
-  chip, Enter in the switcher or on a Board row, Enter or Space on any other button of the Sessions page) never
-  reaches the terminal. Until it is released the focus stays on that control (or on the session's tab when the
-  control was redrawn) and every repeat is dropped; the keyup then moves the focus into the terminal. A prompt chip
-  pastes its text at once, and a held Enter cannot submit it.
+  page jump). Each row reads `● name   state   idle 4m`; sessions that need you come first, then the ones opened most
+  recently. Type to filter (the matched letters are underlined), Up/Down to move, Enter opens that session's tab, Esc
+  closes. It sends nothing. While it is open it keeps reading the roster and the states (on any page) and redraws
+  when either changes, including the time shown since a state began; the highlight stays on the same session when
+  that re-sorts the rows, and keeps its place only if that session is no longer listed. While the switcher or any
+  other dialog is open, the page and tab shortcuts (Ctrl+PgUp/PgDn, Alt+1..9, Alt+0, Ctrl+Shift+J) do nothing.
+- **Held keys**: a key that opens a session or pastes into it (Enter or Space on a tab, a session-list row, the
+  needs-you pill or a prompt chip, Enter in the switcher or on a Board row, Enter or Space on any other button of the
+  Sessions page) never reaches the terminal. Until it is released the focus stays on that control (or on the session's
+  tab when the control was redrawn) and every repeat is dropped; the keyup then moves the focus into the terminal. A
+  prompt chip pastes its text at once, and a held Enter cannot submit it.
 
-State words are the same everywhere: `working` (the process runs; the app does not claim more without a state
-detector), `stopped`, `interrupted`, `starting`, `check setup` and `ended, exit N`. The list and prompt-chip toggles
-are remembered in this browser view only (`agentview.liveRoster`, `agentview.liveQuick`).
+State words are the same everywhere, and they are the Board's: `needs you` (amber, the only loud state; the dot pulses
+once when a session enters it), `stuck`, `working`, `idle 4m`, `stopped` and `can't start`. The tabs, the session bar,
+the switcher, the Board, the sidebar badge and the window title all draw one shared `live_states` read (every 5 s
+while the Board or Sessions is shown, or the switcher is open, and the window is visible; there is no other 5 s
+state timer), so they never disagree; the reason is in each tooltip. Each state row names the launch and process
+status it was read for; a row that disagrees with the newer roster (read before a start or a stop, or for an earlier
+launch) is not shown, and the tab shows the process state until a read taken after the start or stop arrives. While
+N sessions need you, the window title starts with `(N)`. The list and prompt-chip toggles are remembered in this
+browser view only (`agentview.liveRoster`, `agentview.liveQuick`).

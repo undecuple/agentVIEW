@@ -24,6 +24,8 @@
     }catch(e){report('error',String(e));report('result','fail');}
   },400);});}
   const snapshot=()=>invoke('live_snapshot');
+  // The native window title (what the window manager shows), read by the test-only harness; document.title alone proves nothing about it.
+  const nativeTitle=()=>new Promise(resolve=>{const s=document.createElement('script');s.src='/__workspace-title.js?'+Math.random();s.onload=()=>{s.remove();resolve(window.__nativeTitle);};s.onerror=()=>{s.remove();resolve(null);};document.head.append(s);});
   async function output(s){const r=await invoke('live_read',{id:s.id,generation:s.generation,offset:0});return new TextDecoder().decode(Uint8Array.from(atob(r.data),c=>c.charCodeAt(0)));}
   async function select(s){document.querySelector(`#live-roster [data-session="${s.id}"]`).click();await until(()=>$('live-identity').textContent.includes(s.id),'selected exact session');}
   async function tabChecks(sessions){
@@ -36,7 +38,10 @@
       const r=$('live-terminal').getBoundingClientRect(),need=0.85*window.innerHeight;
       assert(r.height>=need&&r.bottom<=window.innerHeight+2,`the terminal fills at least 85% of the window (${Math.round(r.height)} of ${window.innerHeight} px)`);
       assert(tabEls().every(t=>t.getBoundingClientRect().width>=109),'tabs keep a readable minimum width');
-      assert(tab(a).title.includes(a.display_name)&&/working/.test(tab(a).title)&&tab(a).querySelector('.dot.st-working'),'a tab shows a state dot, with the full name and the state in its tooltip');
+      // The tab's state is the Board's (live_states): after one shared read both say the same word.
+      await AppStates.read();const sa=AppStates.get(a.id);
+      await until(()=>sa&&tab(a).dataset.state===sa.state&&tab(a).querySelector(`.dot.st-${sa.state}`),'the tab shows the live_states state as its dot');
+      assert(tab(a).title.includes(a.display_name)&&tab(a).title.includes(AppStates.word(AppStates.get(a.id)))&&['working','idle'].includes(tab(a).dataset.state),'a tab shows a state dot, with the full name and the state in its tooltip');
     }
     assert(tab(b).getAttribute('aria-selected')==='true'&&tab(a).getAttribute('aria-selected')==='false','the active tab follows the selected session');
     assert($('live-tabs').getAttribute('role')==='tablist'&&tabEls().every(t=>t.getAttribute('role')==='tab'),'tabs carry tablist and tab roles');
@@ -226,6 +231,16 @@
     assert(/^1 need you · [0-2] working · 0 stopped$/.test($('home-counts').textContent),'the header counts need you, working and stopped');
     assert($('home-counts').querySelector('[data-state=needs_you]')?.textContent==='1'&&Math.round(row(c).getBoundingClientRect().height)===28,'header counts carry their state colour and rows are 28 px');
     assert($('nc-board').textContent==='1'&&!$('nc-board').hidden,'the Board badge counts NEEDS YOU only');
+    assert(document.title==='(1) agentVIEW · Agent workspace','the page title counts the sessions that need you');
+    await until(async()=>await nativeTitle()==='(1) agentVIEW · Agent workspace','the native window title counts the sessions that need you');
+    // Any other document title is not copied to the window.
+    document.title='Something else';await new Promise(r=>setTimeout(r,400));
+    assert(await nativeTitle()==='(1) agentVIEW · Agent workspace','a document title of another form leaves the native title alone');
+    document.title='(1) agentVIEW · Agent workspace';
+    // The tab strip, the session bar and the Board say the same thing for the same session.
+    {const t=$('live-tabs').querySelector(`[data-tab="${c.id}"]`);
+     assert(t&&t.dataset.state==='needs_you'&&t.dataset.state===row(c).dataset.state&&t.querySelector('.dot.st-needs_you'),'the tab state matches the Board state for the fixture session');
+     assert(!$('live-needs').hidden&&$('live-needs-text').textContent==='1 need you','the needs-you pill shows the count');}
     assert(row(c).children[3].textContent.length>1&&[...row(c).children[3].textContent].length<=80&&row(c).title.includes('permission prompt'),'last line and reason are shown');
     assert(document.documentElement.scrollWidth<=window.innerWidth+1,'the Board does not widen the page');
     // Every shipped theme: needs you is the amber token, working the green one, the focus outline the accent; rows stay 28 px.
@@ -283,10 +298,133 @@
     AppNav.navigate('notes');
     document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'J',code:'KeyJ',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
     await until(()=>onLive(c),'Ctrl+Shift+J outside a terminal opens the next session that needs you');
-    await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-answered\r'});
+    // The pill opens the next session that needs you; with one waiting, from any tab it opens that one.
+    // Opened from the keyboard only (no click): the Enter keydown alone selects the waiting session, the focus stays on the pill
+    // through the held key's repeats, and only the keyup hands it to the terminal. A listener just above the terminal stops any
+    // Enter that gets that far, so nothing is typed into the session even when the check fails.
+    await select(x);
+    {const pill=$('live-needs'),enter=(type,repeat)=>new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,repeat,bubbles:true,cancelable:true});
+     const before=(await output(cur)).length;pill.focus();assert(document.activeElement===pill,'the pill takes the keyboard focus');
+     pill.dispatchEvent(enter('keydown',false));
+     assert(onLive(c),'Enter keydown alone on the needs-you pill opens the session that needs you');
+     const host=ta().closest('.terminal-instance');let reached=0;const stop=e=>{if(e.key==='Enter'){reached++;e.preventDefault();e.stopPropagation();}};host.addEventListener('keydown',stop,true);
+     try{
+       assert(document.activeElement===pill,`the focus stays on the pill after the keydown (on ${document.activeElement?.id||document.activeElement?.tagName})`);
+       const swallowed=[];for(let i=0;i<3;i++){swallowed.push(!(document.activeElement||document.body).dispatchEvent(enter('keydown',true)));await new Promise(r=>setTimeout(r,100));assert(document.activeElement===pill&&onLive(c),'the focus stays on the pill through each held repeat');}
+       await new Promise(r=>setTimeout(r,600));
+       assert(reached===0&&swallowed.every(Boolean)&&(await output(cur)).length===before,'a held Enter from the pill never reaches the terminal');
+       pill.dispatchEvent(enter('keyup',false));
+       assert(document.activeElement===ta(),'the Enter keyup hands the focus from the pill to the terminal');
+       ta().dispatchEvent(enter('keydown',false));
+     }finally{host.removeEventListener('keydown',stop,true);}
+     assert(reached===1&&(await invoke('live_states')).find(s=>s.id===c.id)?.state==='needs_you','after the release the terminal gets Enter again; the menu was not answered');}
+    assert($('live-state').dataset.state==='needs_you'&&$('live-state').textContent==='· needs you','the session bar shows the same state');
+    // Screenshots of the tab strip with the pill, the session bar and the switcher in PaperColor Dark and Light.
+    {const before=(await invoke('app_settings_snapshot')).settings.theme;
+     for(const theme of ['papercolor-dark','papercolor-light']){
+       const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme},p.revision);await until(()=>document.documentElement.dataset.theme===theme,`theme ${theme} applied`);
+       const pill=getComputedStyle($('live-needs')),css=getComputedStyle(document.documentElement),rgb=v=>{const d=document.createElement('i');d.style.color=v;document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c;};
+       assert(pill.color===rgb(css.getPropertyValue('--yellow').trim())&&Math.round($('live-toolbar').getBoundingClientRect().height)<=29,`${theme}: the pill is amber and the session bar is one 28 px line`);
+       report('capture',`live-${theme}`);await new Promise(r=>setTimeout(r,900));
+       $('live-switch').click();await until(()=>$('live-switcher').open,'switcher open for the screenshot');
+       report('capture',`switcher-${theme}`);await new Promise(r=>setTimeout(r,900));
+       $('live-switch-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!$('live-switcher').open,'switcher closed');}
+     const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:before},p.revision);}
+    {$('live-switch').click();await until(()=>$('live-switcher').open&&$('live-switch-list').children.length===2,'the switcher lists both sessions');
+     const first=$('live-switch-list').children[0];
+     assert(first.dataset.session===c.id&&first.querySelector('.live-row-state').textContent==='needs you'&&/^idle \d+[smhd]$/.test(first.querySelector('.live-row-idle').textContent),'the switcher lists the session that needs you first, with its idle time');
+     // While the state stays the same, the shown wait time still follows the reads; the highlight stays on its session. The
+     // reads come from the one 5 s schedule in states.js: no two live_states calls closer than 5 s while nothing else asks.
+     const idleOf=()=>$('live-switch-list').querySelector(`[data-session="${c.id}"] .live-row-idle`)?.textContent,sel=()=>$('live-switch-list').querySelector('[aria-selected=true]')?.dataset.session;
+     await AppStates.read();await new Promise(r=>setTimeout(r,50));
+     const t0=idleOf(),hl=sel(),real=AppIPC.invoke,calls=[];
+     assert(/^idle \d+s$/.test(t0)&&hl,`the waiting time is shown in seconds (${t0})`);
+     AppIPC.invoke=(cmd,a)=>{if(cmd==='live_states')calls.push(performance.now());return real(cmd,a);};
+     try{
+       await until(()=>idleOf()!==t0,'the switcher redraws the wait time while the state stays the same');
+       assert(/^idle \d+[sm]$/.test(idleOf())&&$('live-switch-list').children[0].dataset.session===c.id&&sel()===hl,`the wait time moves on (${t0} to ${idleOf()}) and the highlight stays on its session`);
+       await new Promise(r=>setTimeout(r,5600));
+     }finally{AppIPC.invoke=real;}
+     const gaps=calls.slice(1).map((t,i)=>Math.round(t-calls[i]));
+     assert(calls.length>=2&&gaps.every(g=>g>=4900),`with the switcher open on the Sessions page, state reads are at least 5 s apart (${calls.length} reads, gaps ${gaps.join(', ')} ms)`);
+     $('live-switch-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!$('live-switcher').open,'Esc closes the switcher');}
+    // On a page without states the 5 s schedule runs only while the switcher is open: the switcher registers with it, it has no timer of its own.
+    {AppNav.navigate('settings');await new Promise(r=>setTimeout(r,100));
+     assert(!AppStates.scheduled,'on the Settings page no 5 s state schedule runs');
+     const real=AppIPC.invoke,calls=[];AppIPC.invoke=(cmd,a)=>{if(cmd==='live_states')calls.push(performance.now());return real(cmd,a);};
+     try{
+       document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'k',code:'KeyK',ctrlKey:true,bubbles:true,cancelable:true}));
+       await until(()=>$('live-switcher').open,'Ctrl+K opens the switcher on the Settings page');
+       assert(AppStates.scheduled,'the open switcher turns the one 5 s state schedule on');
+       await new Promise(r=>setTimeout(r,5600));
+       $('live-switch-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!$('live-switcher').open,'Esc closes the switcher');
+     }finally{AppIPC.invoke=real;}
+     await until(()=>!AppStates.scheduled,'the 5 s state schedule stops when the switcher closes on the Settings page');
+     const gaps=calls.slice(1).map((t,i)=>Math.round(t-calls[i]));
+     assert(calls.length>=2&&gaps.every(g=>g>=4900),`the switcher's state reads come from that schedule, at least 5 s apart, and stop when it closes (${calls.length} reads, gaps ${gaps.join(', ')} ms)`);
+     $('show-live').click();}
+    // The highlight stays on its session when a state read re-sorts the rows: with the other session opened last, it is second while
+    // the first one needs you and moves to the top once that menu is answered.
+    await select(x);
+    {const sel=()=>$('live-switch-list').querySelector('[aria-selected=true]')?.dataset.session;
+     $('live-switch').click();await until(()=>$('live-switcher').open&&$('live-switch-list').children.length===2&&$('live-switch-list').children[0].dataset.session===c.id,'the switcher lists the session that needs you first');
+     $('live-switch-input').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+     assert(sel()===x.id&&$('live-switch-list').children[1].dataset.session===x.id,'Down highlights the second session');
+     await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-answered\r'});
+     await until(()=>$('live-switch-list').children[0]?.dataset.session===x.id,'an answered menu re-sorts the open switcher');
+     assert(sel()===x.id&&$('live-switch-input').getAttribute('aria-activedescendant')===$('live-switch-list').children[0].id,'the highlight follows its session to the new place');
+     $('live-switch-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!$('live-switcher').open,'Esc closes the switcher');}
     await until(async()=>(await invoke('live_states')).every(s=>s.state!=='needs_you'),'an answered menu no longer needs you');
     AppNav.navigate('board');await until(()=>row(c)&&row(c).dataset.state!=='needs_you'&&$('nc-board').hidden,'the badge clears once nothing waits');
     $('show-live').click();
+    await until(()=>$('live-needs').hidden&&document.title==='agentVIEW · Agent workspace','the pill hides and the title drops its count at 0 need you');
+    await until(async()=>await nativeTitle()==='agentVIEW · Agent workspace','the native window title drops its count at 0 need you');
+    {const t=$('live-tabs').querySelector(`[data-tab="${c.id}"]`);await AppStates.read();
+     assert(t&&t.dataset.state===AppStates.get(c.id).state,'the tab state still matches the Board state after the answer');
+     // State reads (an idle time ticking every few seconds) patch the tab in place: a keyboard user keeps the focus on it.
+     const t2=$('live-tabs').querySelector(`[data-tab="${c.id}"]`);t2.focus();assert(document.activeElement===t2,'a tab takes the keyboard focus');await new Promise(r=>setTimeout(r,5600));await AppStates.read();
+     const now=$('live-tabs').querySelector(`[data-tab="${c.id}"]`);
+     assert(document.activeElement===now,`state and roster reads keep the keyboard focus on the tab (focus on ${document.activeElement?.tagName}#${document.activeElement?.id})`);
+     assert(now.dataset.state===AppStates.get(c.id).state&&now.querySelector(`.dot.st-${now.dataset.state}`),'the tab carries the current state after the reads');now.blur();
+     const add=$('live-tab-add');add.focus();const opts=[...add.options];await new Promise(r=>setTimeout(r,5600));await AppStates.read();
+     assert(document.activeElement===add&&add.options.length===opts.length&&opts.every((o,i)=>add.options[i]===o),'while the ▾ list has the focus, reads relabel its options in place');add.blur();}
+    await staleRowChecks(c);
+  }
+  // A state row from an older read or an earlier launch never overrides newer roster data: each live_states row names the
+  // launch generation and process status it was read for, and a row that disagrees with the roster is not shown. Rows are
+  // rewritten on their way from the app here; nothing is typed into a session.
+  async function staleRowChecks(c){
+    const tabOf=()=>$('live-tabs').querySelector(`[data-tab="${c.id}"]`),real=AppIPC.invoke;
+    const roster=(await snapshot()).find(s=>s.id===c.id),row=(await invoke('live_states')).find(s=>s.id===c.id);
+    assert(roster.status==='running'&&row.generation===roster.generation&&row.status===roster.status,'each live_states row carries the generation and process status of the roster it was read from');
+    let rewrite=null,snap=null;
+    AppIPC.invoke=async(cmd,a)=>{const r=await real(cmd,a);if(cmd==='live_states'&&rewrite&&Array.isArray(r))return r.map(v=>v.id===c.id?rewrite(v):v);if(cmd==='live_snapshot'&&snap&&Array.isArray(r))return r.map(v=>v.id===c.id?snap(v):v);return r;};
+    try{
+      // Control: a row for the current launch that needs you is shown as such (so the rewrite reaches the page).
+      rewrite=v=>({...v,state:'needs_you',reason:'test row'});await AppStates.read(true);
+      assert(tabOf().dataset.state==='needs_you'&&!$('live-needs').hidden,'a row for the current launch is shown: the tab and the pill say needs you');
+      // The same row from an earlier launch (another generation) is ignored: the tab shows the process state and the pill hides.
+      rewrite=v=>({...v,state:'needs_you',reason:'test row',generation:`${v.generation}-earlier`});await AppStates.read(true);
+      assert(tabOf().dataset.state==='working'&&$('live-needs').hidden&&$('live-state').dataset.state!=='needs_you','a needs-you row from an earlier launch does not override the running roster entry');
+      // An older read that still saw the session stopped: the roster says running with a newer generation, so the tab says working.
+      rewrite=v=>({...v,state:'stopped',reason:'test row',status:'stopped',generation:`${v.generation}-earlier`});await AppStates.read(true);
+      assert(tabOf().dataset.state==='working','a stopped row from before the start does not override the running roster entry');
+      // The roster says stopped while the row (read before the stop) says needs you: the tab says stopped, the pill hides.
+      rewrite=v=>({...v,state:'needs_you',reason:'test row'});snap=v=>({...v,status:'stopped'});
+      await until(()=>tabOf()?.dataset.state==='stopped'&&$('live-needs').hidden,'a needs-you row read before a stop does not override the stopped roster entry');
+    }finally{AppIPC.invoke=real;}
+    await AppStates.read(true);
+    await until(()=>tabOf()?.dataset.state===AppStates.get(c.id)?.state&&tabOf().dataset.state!=='stopped','the tab follows the real rows again');
+    // A start or a stop asks for a read that begins after it: a read already running is joined by plain callers, and a fresh
+    // read is queued behind it instead of reusing its answer.
+    {let calls=0,open=0,overlap=false;
+     AppIPC.invoke=async(cmd,a)=>{if(cmd!=='live_states')return real(cmd,a);calls++;if(open)overlap=true;open++;try{await new Promise(r=>setTimeout(r,700));return await real(cmd,a);}finally{open--;}};
+     try{await AppStates.read(true);calls=0;overlap=false;
+       const first=AppStates.read(),joined=AppStates.read(),fresh=AppStates.read(true),again=AppStates.read(true);
+       assert(joined===first&&again===fresh,'a plain caller joins the read in flight, and a second fresh caller joins the queued one');
+       await first;assert(calls>=1,'the first read ran');await fresh;await again;
+       assert(calls===2&&!overlap,`a fresh read after a start or stop is queued behind the read in flight, once, never alongside it (${calls} reads)`);}
+     finally{AppIPC.invoke=real;}}
   }
   // Resume all keeps each refusal: Codex is not inspected (forgotten above), so it is refused with that reason on its tab and in the
   // "Not resumed" list, with an Inspect action; Claude resumes. Nothing is typed into either session.
@@ -554,21 +692,29 @@
         $('live-stop').click();await until(async()=>(await snapshot()).find(x=>x.id===s.id).status==='stopped','explicit stop');
       }
       if(!TEST_LAYOUT)await usageChecks();
-      if(!TEST_LAYOUT){ // The open switcher redraws when the roster changes, and its highlight follows the session through a reorder to Enter.
+      if(!TEST_LAYOUT){ // The open switcher redraws when the roster and the states change, and its highlight follows the session through a reorder to Enter.
         $('show-live').click();
         const opts=()=>[...$('live-switch-list').querySelectorAll('[role=option]')],sw=$('live-switch-input');
+        const cl=sessions.find(x=>x.provider==='claude'),other=sessions.find(x=>x.provider!=='claude');
         assert((await snapshot()).every(x=>x.status!=='running'),'both saved sessions are stopped before the switcher reorder check');
-        $('live-switch').click();await until(()=>$('live-switcher').open&&opts().length===2,'the switcher lists both stopped sessions');
+        // The other session was opened last, so the Claude session is the second row (needs you first, then the most recent).
+        await select(other);
+        $('live-switch').click();await until(()=>$('live-switcher').open&&opts().length===2&&opts()[1].dataset.session===cl.id,'the switcher lists both stopped sessions, the one opened last first');
         sw.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',bubbles:true,cancelable:true}));
-        const pick=opts()[1]?.dataset.session;assert(pick&&opts()[1].getAttribute('aria-selected')==='true','the second row is highlighted');
-        // Started outside the switcher while it stays open: working ranks above stopped, so the highlighted session moves to the top.
-        await invoke('live_start',{id:pick});
-        await until(()=>opts()[0]?.dataset.session===pick&&opts()[0].getAttribute('aria-selected')==='true'&&opts()[1]?.getAttribute('aria-selected')==='false'&&/working|starting/.test(opts()[0].querySelector('.live-row-state').textContent),'the open switcher redraws when a session starts; the highlight moves with that session to the top row');
+        assert(opts()[1].getAttribute('aria-selected')==='true','the second row is highlighted');
+        // Started outside the switcher while it stays open: the roster change redraws the row in place with the new state word.
+        await invoke('live_start',{id:cl.id});
+        await until(()=>opts()[1]?.dataset.session===cl.id&&opts()[1].getAttribute('aria-selected')==='true'&&/working|idle/.test(opts()[1].querySelector('.live-row-state').textContent),'the open switcher redraws when a session starts; the highlight stays on that session');
+        const s=(await snapshot()).find(x=>x.id===cl.id);await until(async()=>(await output(s)).includes('FIXTURE READY'),'started session ready');
+        // A permission menu makes it need you: a state read moves it to the top row, and the highlight moves with it.
+        await invoke('live_write',{id:s.id,generation:s.generation,data:'/fixture-ask\r'});
+        await until(()=>opts()[0]?.dataset.session===cl.id&&opts()[0].getAttribute('aria-selected')==='true'&&opts()[1]?.getAttribute('aria-selected')==='false'&&opts()[0].querySelector('.live-row-state').textContent==='needs you','the open switcher shows "needs you" for the waiting session and re-sorts it to the top; the highlight moves with it');
         const enter=type=>new KeyboardEvent(type,{key:'Enter',code:'Enter',bubbles:true,cancelable:true});
+        const before=(await output(s)).length;
         sw.dispatchEvent(enter('keydown'));(document.activeElement||document.body).dispatchEvent(enter('keyup'));
-        await until(()=>!$('live-switcher').open&&$('live-identity').textContent.includes(pick),'Enter after the reorder opens the highlighted session');
-        const s=(await snapshot()).find(x=>x.id===pick);await until(async()=>(await output(s)).includes('FIXTURE READY'),'reordered session ready');
-        await invoke('live_stop',{id:s.id,generation:s.generation});await until(async()=>(await snapshot()).find(x=>x.id===pick).status==='stopped','stopped again after the reorder check');
+        await until(()=>!$('live-switcher').open&&$('live-identity').textContent.includes(cl.id),'Enter after the reorder opens the highlighted session');
+        await new Promise(r=>setTimeout(r,500));assert((await output(s)).length===before&&(await invoke('live_states')).find(x=>x.id===cl.id)?.state==='needs_you','the Enter that opened it did not answer the menu');
+        await invoke('live_stop',{id:s.id,generation:s.generation});await until(async()=>(await snapshot()).find(x=>x.id===cl.id).status==='stopped','stopped again after the reorder check');
       }
       {
         // Follow: /resume inside the CLI writes another transcript in the same folder; the running session switches to it, and the next start resumes it.

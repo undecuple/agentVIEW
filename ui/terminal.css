@@ -46,11 +46,11 @@
 /* Menu */
 :root[data-theme] .nav-item{border:1px solid transparent;padding:4px 10px;color:var(--text);font-size:14px}
 :root[data-theme] .nav-item:hover{background:var(--surface-2);color:var(--strong);border-color:var(--line)}
-:root[data-theme] .nav-item.active{background:var(--accent);color:var(--on-primary,var(--bg));border-color:var(--accent)}
-:root[data-theme] .nav-item.active>span:first-child{color:var(--on-primary,var(--bg))}
+:root[data-theme] .nav-item.active{background:var(--surface-2);color:var(--strong,var(--text));border-color:transparent;box-shadow:inset 2px 0 0 var(--primary,var(--accent))}
+:root[data-theme] .nav-item.active>span:first-child{color:var(--strong,var(--text))}
 :root[data-theme] .nav-item.active .nav-text::before{content:"> "}
 :root[data-theme] .nav-count{color:var(--muted);border-color:var(--line)}
-:root[data-theme] .nav-item.active .nav-count{color:var(--on-primary,var(--bg));border-color:var(--on-primary,var(--bg))}
+:root[data-theme] .nav-item.active .nav-count{color:var(--text);border-color:var(--line-strong)}
 
 /* Controls: the Sort select keeps its full text */
 :root[data-theme] button,:root[data-theme] select,:root[data-theme] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),:root[data-theme] textarea{
@@ -121,13 +121,19 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 /* Status dots: shape and colour, always with a word next to them or in the tooltip. */
 #live .dot,#live-switcher .dot{display:inline-block;flex:0 0 auto;width:8px;height:8px;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--muted);background:transparent;font-size:10px;line-height:6px;text-align:center}
 #live .dot.st-working,#live-switcher .dot.st-working{background:var(--green);border-color:var(--green)}
-#live .dot.st-needs,#live-switcher .dot.st-needs{background:var(--yellow);border-color:var(--yellow);animation:live-needs .6s ease-out 1}
+#live .dot.st-needs_you,#live-switcher .dot.st-needs_you{background:var(--yellow);border-color:var(--yellow)}
+#live .dot.st-needs_you.pulse,#live-switcher .dot.st-needs_you.pulse{animation:live-needs .6s ease-out 1}
+#live .dot.st-idle,#live-switcher .dot.st-idle{border-color:var(--muted)}
 #live .dot.st-stuck,#live-switcher .dot.st-stuck{background:var(--red);border-color:var(--red)}
 #live .dot.st-stopped,#live-switcher .dot.st-stopped{opacity:.75}
 #live .dot.st-refused,#live-switcher .dot.st-refused{width:auto;height:auto;border:0;border-radius:0;color:var(--red);line-height:1;font-size:11px}
 @keyframes live-needs{0%{box-shadow:0 0 0 0 var(--yellow)}100%{box-shadow:0 0 0 6px transparent}}
 @media (prefers-reduced-motion:reduce){#live .dot,#live-switcher .dot{animation:none}}
-#live .live-tab[data-state=needs]{color:var(--yellow)}
+#live .live-tab[data-state=needs_you]{color:var(--yellow)}
+/* "● N need you": amber (the needs-you colour), hidden at 0; each click opens the next session that needs you. */
+:root[data-theme] #live .live-tabbar .live-needs{flex:none;margin:0 0 2px;border-color:var(--yellow);color:var(--yellow);white-space:nowrap}
+:root[data-theme] #live .live-tabbar .live-needs:not(:disabled):hover{background:var(--surface-2);color:var(--yellow);border-color:var(--yellow)}
+#live .live-needs:focus-visible{outline:2px solid var(--primary,var(--accent));outline-offset:-2px}
 /* New session: the + drop-down over the top of the terminal. */
 :root[data-theme] #live #live-setup{flex:none;margin:0 0 2px;position:static;padding:0;border:0!important;background:transparent}
 :root[data-theme] #live .live-drawer>summary{list-style:none;display:flex;align-items:center;cursor:pointer;color:var(--text)}
@@ -142,18 +148,24 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 #live .live-drawer-foot{margin-top:8px;justify-content:space-between}
 #live .live-oneline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Session bar */
-#live .live-bar{display:flex;align-items:center;gap:6px;height:30px;flex:none;padding:0 4px 0 8px;border-bottom:1px solid var(--line);position:relative;min-width:0;white-space:nowrap}
+#live .live-bar{display:flex;align-items:center;gap:6px;height:28px;flex:none;padding:0 4px 0 8px;border-bottom:1px solid var(--line);position:relative;min-width:0;white-space:nowrap}
 :root[data-theme] #live .live-bar h3,#live #live-name{margin:0;font-size:12px;color:var(--strong,var(--text));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:6ch;flex:0 1 auto;letter-spacing:0}
 #live .live-word{color:var(--muted);flex:none}
 :root[data-theme] #live #live-state{color:var(--muted)}
 :root[data-theme] #live #live-state[data-state=working]{color:var(--green)}
-:root[data-theme] #live #live-state[data-state=needs]{color:var(--yellow)}
+:root[data-theme] #live #live-state[data-state=needs_you]{color:var(--yellow)}
 :root[data-theme] #live #live-state[data-state=stuck],:root[data-theme] #live #live-state[data-state=refused]{color:var(--red)}
-#live .live-bar-status{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+/* One 28 px line in three parts: identity and state (shrinks with an ellipsis), the transient status (a rule before it, only
+   while it holds text), then the buttons, which never shrink. */
+#live .live-id{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+#live .live-id .live-word{flex:0 0 auto}
+#live .live-bar-status{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;color:var(--muted);display:flex;align-items:center}
+#live .live-bar-status #term-note{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#live .live-bar-status #term-note:not(:empty){border-left:1px solid var(--line);padding-left:8px;margin-left:2px}
 #live .live-bar .term-tools{display:flex;gap:2px;margin:0;flex:none}
 #live .live-bar .live-actions{display:flex;gap:4px;position:static;padding:0;background:transparent}
 /* The ⋯ menu: Session, Remote, Terminal, Danger. */
-#live .live-pop{position:absolute;z-index:20;top:30px;right:0;width:min(460px,100%);max-height:min(70vh,640px);overflow:auto;white-space:normal;padding:4px 0;background:var(--bg);border:1px solid var(--line-strong);font-size:12px}
+#live .live-pop{position:absolute;z-index:20;top:28px;right:0;width:min(460px,100%);max-height:min(70vh,640px);overflow:auto;white-space:normal;padding:4px 0;background:var(--bg);border:1px solid var(--line-strong);font-size:12px}
 #live .live-pop[hidden],#live .live-quick[hidden],#live [hidden]{display:none!important}
 #live .live-group{padding:6px 12px;border-top:1px solid var(--line)}
 #live .live-group:first-child{border-top:0}
@@ -199,7 +211,7 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 :root[data-theme] #live .live-session:hover{background:var(--surface)}
 :root[data-theme] #live .live-session[aria-pressed=true]{background:var(--surface);outline:1px solid var(--accent);outline-offset:-1px}
 #live .live-row-name,#live-switcher .live-row-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#live .live-row-state,#live-switcher .live-row-state,#live-switcher .live-row-kind{flex:none;color:var(--muted)}
+#live .live-row-state,#live-switcher .live-row-state{flex:none;color:var(--muted)}
 /* Ctrl+K switcher: 560 px, 20% from the top, one modal layer with a dim backdrop. */
 :root[data-theme] #live-switcher{position:fixed;top:20vh;margin:0 auto;width:min(560px,calc(100vw - 32px));max-height:60vh;padding:0;border:1px solid var(--line-strong)!important;background:var(--bg);color:var(--text);box-shadow:0 12px 32px var(--shadow,#0008);font-size:12px}
 #live-switcher::backdrop{background:#0008}
@@ -208,7 +220,10 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 #live-switcher li{display:flex;align-items:center;gap:10px;height:28px;padding:0 12px;cursor:pointer}
 #live-switcher li[aria-selected=true]{background:var(--surface);outline:1px solid var(--accent);outline-offset:-1px}
 #live-switcher li:hover{background:var(--surface)}
-#live-switcher .live-row-state{min-width:12ch}#live-switcher .live-row-kind{min-width:11ch}
+#live-switcher .live-row-state{min-width:12ch}#live-switcher .live-row-idle{flex:none;min-width:10ch;color:var(--muted);text-align:right}
+#live-switcher .live-row-state[data-state=needs_you]{color:var(--yellow)}#live-switcher .live-row-state[data-state=working]{color:var(--green)}
+#live-switcher .live-row-state[data-state=stuck],#live-switcher .live-row-state[data-state=refused]{color:var(--red)}
+#live-switcher u{text-decoration:underline;text-underline-offset:2px;color:inherit}
 #live-switcher .live-switch-foot{margin:0;padding:4px 12px;border-top:1px solid var(--line);color:var(--muted)}
 @media (forced-colors:active){#live .live-tab[aria-selected=true],#live-switcher li[aria-selected=true]{outline:2px solid Highlight}#live .dot,#live-switcher .dot{forced-color-adjust:none;border-color:CanvasText}}
 /* A narrow terminal column (small window, list open, sidebar open): the bar drops words before it drops a control. */
@@ -243,6 +258,9 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .home-row[data-state=idle] .home-state,.home-row[data-state=stopped] .home-state,.home-count[data-state=stopped]{color:var(--muted)}
 .home-row[data-state=stopped] .home-dot{opacity:.7}
 .home-line,.home-idle{color:var(--muted)}
-@media (prefers-reduced-motion:no-preference){.home-row[data-state=needs_you] .home-dot{animation:home-pulse .6s ease-out 1}}
+@media (prefers-reduced-motion:no-preference){.home-row[data-state=needs_you] .home-dot.pulse{animation:home-pulse .6s ease-out 1}}
+/* The Board's page head is sentence case: no spaced capitals, no colour bar. */
+:root[data-theme] #home .page-head h2{text-transform:none;letter-spacing:0}
+:root[data-theme] #home .page-head h2::before{content:none}
 @keyframes home-pulse{50%{opacity:.25}}
 @media (forced-colors:active){:root[data-theme] .home-row:focus{outline:2px solid Highlight}}
