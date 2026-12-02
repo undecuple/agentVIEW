@@ -15,7 +15,7 @@
     assert(!$('hookcfg-state').textContent.includes('works'),'no signal yet');
     await invoke('desktop_notify',{enabled:true});
     { const s0=await invoke('claude_limits_status',{threshold:80});
-      assert(s0.threshold===80&&s0.limits===null&&s0.snippet.includes('rate_limits.seven_day')&&s0.snippet.includes('claude-limits.json'),'limits snippet shown, alert at 80, no data yet');
+      assert(s0.threshold===80&&s0.limits===null&&s0.snippet.includes('rate_limits.seven_day')&&s0.snippet.includes('claude-limits.json'),'limits snippet shown, alert at 80, no data yet');report('limitscmd',s0.snippet);
       let bad=false;try{await invoke('claude_limits_status',{threshold:101});}catch{bad=true;}assert(bad,'threshold above 100 refused'); }
     await until(async()=>{const s=await invoke('codex_hook_status',{});return s.snippet.includes('notify = [')&&s.snippet.includes('agent-turn-complete')&&s.snippet.includes('codex-notify.jsonl');},'codex snippet');
     { const st=await invoke('tasks_status',{}),m=st.snippet?JSON.parse(st.snippet).hooks:null;

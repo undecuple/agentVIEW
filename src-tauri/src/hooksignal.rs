@@ -78,6 +78,14 @@ pub fn waiting_text(kind: &str) -> Option<&'static str> {
     }
 }
 
+/// The shell command every hook snippet uses to append jq's output to log file `p` (which passed `snippet_safe`). It does nothing
+/// when that path is a symbolic link, so an installed hook never writes through a link put in place of its log file.
+pub(crate) fn guarded_append(p: &str, filter: &str) -> String { format!("f=\"{p}\"; [ -L \"$f\" ] || jq -c '{filter}' >> \"$f\"") }
+/// The jq filter of the Notification hook.
+pub(crate) const NOTIFY_FILTER: &str = r#"{t:(now|floor),s:.session_id,c:.cwd,k:(.notification_type // ""),m:(.message // "")}"#;
+/// The Notification hook command the snippet carries for log file `p`.
+pub(crate) fn hook_command(p: &str) -> String { guarded_append(p, NOTIFY_FILTER) }
+
 #[derive(Serialize)]
 pub struct HookStatus { file: String, snippet: String, exists: bool, last_at: Option<i64>, last_kind: Option<String> }
 
@@ -87,7 +95,7 @@ pub fn claude_hook_status(window: tauri::WebviewWindow) -> Result<HookStatus, St
     let path = file()?;
     let p = path.to_string_lossy().into_owned();
     if !snippet_safe(&p) { return Err("The signals folder path has characters the snippet cannot carry safely".into()); }
-    let command = format!("jq -c '{{t:(now|floor),s:.session_id,c:.cwd,k:(.notification_type // \"\"),m:(.message // \"\")}}' >> \"{p}\"");
+    let command = hook_command(&p);
     let snippet = serde_json::to_string_pretty(&serde_json::json!({"hooks": {"Notification": [{"hooks": [{"type": "command", "command": command}]}]}})).map_err(|_| "snippet failed")?;
     let last = last_signal(&path);
     Ok(HookStatus { file: p, snippet, exists: path.is_file(), last_at: last.as_ref().map(|s| s.t), last_kind: last.map(|s| s.kind) })
@@ -101,7 +109,8 @@ pub fn codex_hook_status(window: tauri::WebviewWindow) -> Result<HookStatus, Str
     let path = codex_file()?;
     let p = path.to_string_lossy().into_owned();
     if !snippet_safe(&p) { return Err("The signals folder path has characters the snippet cannot carry safely".into()); }
-    let script = format!("printf '%s' \"$1\" | jq -c 'select(.type==\"agent-turn-complete\") | {{t:(now|floor),s:.[\"thread-id\"],c:.cwd,k:\"turn_complete\",m:\"\"}}' >> \"{p}\"");
+    // Like the Claude hooks: nothing is written when the log path is a symbolic link.
+    let script = format!("f=\"{p}\"; [ -L \"$f\" ] || printf '%s' \"$1\" | jq -c 'select(.type==\"agent-turn-complete\") | {{t:(now|floor),s:.[\"thread-id\"],c:.cwd,k:\"turn_complete\",m:\"\"}}' >> \"$f\"");
     let snippet = format!("notify = [\"sh\", \"-c\", {}, \"sh\"]", serde_json::to_string(&script).map_err(|_| "snippet failed")?);
     let last = last_signal(&path);
     Ok(HookStatus { file: p, snippet, exists: path.is_file(), last_at: last.as_ref().map(|s| s.t), last_kind: last.map(|s| s.kind) })

@@ -16,7 +16,7 @@ The workspace window loads one HTML page, `ui/workspace.html`, and a set of plai
 | cc (Claude config) | `cc` | `show-cc` | `claudecfg.js` |
 | flow | `flow` | `show-flow` | `flow.js` |
 | git | `git` | `show-git` | `git.js` |
-| (Claude config tabs) Settings, Skills & agents | in `cc` | `show-cc` | `claudecfg.js` |
+| (Claude config tabs) Integration (first, with the agent brief), Settings, Skills & agents | in `cc` | `show-cc` | `claudecfg.js` (brief text: `AgentBrief` in `roles.js`) |
 | (Settings tabs) General, Data, Notifications, About | in `settings` | `show-settings` | `tabs.js` (shows or hides blocks only) |
 | (Settings cards) webhook, Claude hook, Codex notify, Claude plan limits, desktop notifications | in `settings` | `show-settings` | `webhook.js` |
 | (Settings card) backup | in `settings` | `show-settings` | `backup.js` |

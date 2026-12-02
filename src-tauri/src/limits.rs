@@ -77,7 +77,9 @@ pub fn claude_limits_status(window: tauri::WebviewWindow, threshold: Option<u32>
     let path = file()?;
     let p = path.to_string_lossy().into_owned();
     if !super::hooksignal::snippet_safe(&p) { return Err("The signals folder path has characters the snippet cannot carry safely".into()); }
-    let snippet = format!("printf '%s' \"$input\" | jq -c '{{t:(now|floor),five:.rate_limits.five_hour,seven:.rate_limits.seven_day}}' > \"{p}.tmp\" && mv \"{p}.tmp\" \"{p}\"");
+    // A unique temporary file next to the data file (mktemp: new, mode 600, never an existing path), then an atomic rename, which
+    // replaces a symbolic link at the data path instead of writing through it. The subshell keeps f and t out of the person's script.
+    let snippet = format!("(f=\"{p}\"; t=$(mktemp \"$f.XXXXXX\") && {{ printf '%s' \"$input\" | jq -c '{{t:(now|floor),five:.rate_limits.five_hour,seven:.rate_limits.seven_day}}' > \"$t\" && mv -f \"$t\" \"$f\" || rm -f \"$t\"; }})");
     let limits = read();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     Ok(LimitsStatus { file: p, snippet, exists: path.is_file(), limits, age_s: limits.map(|l| (now - l.t).max(0)), threshold: self::threshold() })

@@ -117,3 +117,15 @@ echo "Away mode files: PASS"
 [ "$(grep -c '"tp":"' "$run/data/signals/claude-tasks.jsonl")" -ge 4 ] || { echo "hook lines without tp"; exit 1; }
 grep -q 'second line SECOND-LINE\|SECOND-LINE' "$run/data/signals/claude-tasks.jsonl" && { echo "the hook kept more than the first prompt line"; exit 1; }
 echo "Tasks hook command checks: PASS"
+# The generated commands never write through a symbolic link at the log path: the hook skips it, the status-line line replaces the
+# link itself through a unique temporary file and an atomic rename, and leaves no temporary file behind.
+cmd_of() { grep -o "$1=[^ ]*" "$run/hook.log" | head -1 | cut -d= -f2- | python3 -c 'import sys,urllib.parse;print(urllib.parse.unquote(sys.stdin.read().strip()),end="")'; }
+startcmd=$(cmd_of taskscmd-start); limitscmd=$(cmd_of limitscmd); tf="$run/data/signals/claude-tasks.jsonl"; lf="$run/data/signals/claude-limits.json"
+mkdir -m700 "$run/linktest"; printf 'victim\n' > "$run/linktest/victim"
+ln -s "$run/linktest/victim" "$run/linktest/claude-tasks.jsonl"; ln -s "$run/linktest/victim" "$run/linktest/claude-limits.json"
+printf '{"session_id":"hk-l","cwd":"/srv/x","prompt":"through a link"}' | sh -c "${startcmd//$tf/$run/linktest/claude-tasks.jsonl}"
+input='{"rate_limits":{"five_hour":{"used_percentage":1,"resets_at":2},"seven_day":null}}' sh -c "${limitscmd//$lf/$run/linktest/claude-limits.json}"
+[ "$(cat "$run/linktest/victim")" = victim ] || { echo "a generated command wrote through a symbolic link"; exit 1; }
+[ ! -L "$run/linktest/claude-limits.json" ] && grep -q '"five":{"used_percentage":1' "$run/linktest/claude-limits.json" || { echo "the limits line did not replace the link with its data"; exit 1; }
+[ "$(find "$run/linktest" -name 'claude-limits.json.*' | wc -l)" = 0 ] || { echo "the limits line left a temporary file"; exit 1; }
+echo "Generated commands and symbolic links: PASS"

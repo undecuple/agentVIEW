@@ -61,6 +61,11 @@ pub fn read_recent(path: &Path, deny: &[String], session: Option<&str>, limit: u
     rows
 }
 
+/// The jq filter of the PostToolUse hook.
+pub(crate) const HOOK_FILTER: &str = r#"{t:(now|floor),s:.session_id,c:.cwd,k:.tool_name,p:(.tool_input.file_path // .tool_input.notebook_path // "")}"#;
+/// The PostToolUse hook command the snippet carries for log file `p`.
+pub(crate) fn hook_command(p: &str) -> String { super::hooksignal::guarded_append(p, HOOK_FILTER) }
+
 #[derive(Serialize)]
 pub struct FilesStatus { file: String, snippet: String, exists: bool, last_at: Option<i64> }
 
@@ -70,7 +75,7 @@ pub fn files_access_status(window: tauri::WebviewWindow) -> Result<FilesStatus, 
     let path = file()?;
     let p = path.to_string_lossy().into_owned();
     if !super::hooksignal::snippet_safe(&p) { return Err("The signals folder path has characters the snippet cannot carry safely".into()); }
-    let command = format!("jq -c '{{t:(now|floor),s:.session_id,c:.cwd,k:.tool_name,p:(.tool_input.file_path // .tool_input.notebook_path // \"\")}}' >> \"{p}\"");
+    let command = hook_command(&p);
     let snippet = serde_json::to_string_pretty(&serde_json::json!({"hooks": {"PostToolUse": [{"matcher": TOOLS.join("|"), "hooks": [{"type": "command", "command": command}]}]}})).map_err(|_| "snippet failed")?;
     let last = read_recent(&path, &agent_app_core::policy::builtin().deny, None, 1).first().map(|a| a.t);
     Ok(FilesStatus { file: p, snippet, exists: path.is_file(), last_at: last })

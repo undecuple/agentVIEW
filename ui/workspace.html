@@ -118,8 +118,16 @@
   </section>
   <section id="cc" class="settings-panel" hidden aria-label="Claude config">
     <header class="page-head"><div><p class="eyebrow">TOOLS</p><h2>Claude config</h2><p class="muted" id="cc-note">Read-only view of Claude Code's global state file.</p></div><button id="cc-reload" type="button">Reload</button></header>
-    <div class="pill-tabs" id="cc-tabs" role="tablist" aria-label="Claude config sections"><button type="button" role="tab" data-cc-tab="projects" aria-selected="true">Projects &amp; MCP</button><button type="button" role="tab" data-cc-tab="settings" aria-selected="false">Settings</button><button type="button" role="tab" data-cc-tab="skills" aria-selected="false">Skills &amp; agents</button><button type="button" role="tab" data-cc-tab="memory" aria-selected="false">Memory</button><button type="button" role="tab" data-cc-tab="history" aria-selected="false">History</button></div>
-    <div id="cc-pane-projects">
+    <div class="pill-tabs" id="cc-tabs" role="tablist" aria-label="Claude config sections"><button type="button" role="tab" data-cc-tab="integration" aria-selected="true">Integration</button><button type="button" role="tab" data-cc-tab="projects" aria-selected="false">Projects &amp; MCP</button><button type="button" role="tab" data-cc-tab="settings" aria-selected="false">Settings</button><button type="button" role="tab" data-cc-tab="skills" aria-selected="false">Skills &amp; agents</button><button type="button" role="tab" data-cc-tab="memory" aria-selected="false">Memory</button><button type="button" role="tab" data-cc-tab="history" aria-selected="false">History</button></div>
+    <div id="cc-pane-integration">
+      <p class="int-line"><span id="int-sum" class="muted">Reading…</span> <span id="int-note" role="status"></span></p>
+      <table id="int-table" class="int-table"><thead><tr><th>State</th><th>Integration</th><th>Detail</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="int-rows"></tbody></table>
+      <p class="int-line muted" title="agentVIEW only reads Claude and Codex settings. Copy a snippet and paste it into the file named in the row yourself; nothing here sends text to a session.">Read-only — agentVIEW never writes Claude or Codex settings.</p>
+      <p id="int-how" class="int-how muted"></p>
+      <div class="int-brief-head"><h3>Agent brief</h3><span id="int-brief-meta" class="muted"></span><button id="int-brief-copy" type="button">Copy brief</button></div>
+      <pre id="int-brief" class="mono int-brief" tabindex="0" aria-label="Agent brief"></pre>
+    </div>
+    <div id="cc-pane-projects" hidden>
     <div class="stat-row"><div class="stat"><span class="stat-label">Projects</span><strong class="stat-value" id="cc-projects">—</strong></div><div class="stat"><span class="stat-label">Global MCP servers</span><strong class="stat-value" id="cc-global">—</strong></div><div class="stat"><span class="stat-label">Untrusted folders</span><strong class="stat-value" id="cc-untrusted">—</strong></div><div class="stat"><span class="stat-label">Missing folders</span><strong class="stat-value" id="cc-missing">—</strong></div></div>
     <div class="card"><div class="card-head"><h3>Projects</h3><input id="cc-filter" type="search" maxlength="80" placeholder="Filter folders" aria-label="Filter folders"></div><div class="ov-scroll"><table><thead><tr><th>Folder</th><th>Trusted</th><th>Allowed tools</th><th>History</th><th>MCP servers</th></tr></thead><tbody id="cc-body"></tbody></table></div></div>
     <div class="card" style="margin-top:18px"><div class="card-head"><h3>Global MCP servers</h3></div><div id="cc-mcp"></div></div></div>
