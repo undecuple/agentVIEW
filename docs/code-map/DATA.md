@@ -29,11 +29,11 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 
 | Table | Purpose | Limits and notes |
 |---|---|---|
-| `agents` | simulated roster (the removed demo page; kept, no page shows it; 14 seeded agents) | hierarchy validated on open |
-| `messages` | simulated conversations (kept, no page shows them) | body 8000 bytes, pages of 100, unique `request_id` for idempotent sends |
+| `agents` | simulated roster of the removed demo page (kept; no command reads it; 14 seeded agents) | hierarchy validated on open |
+| `messages` | simulated conversations of the removed demo page (kept; no command reads or writes them) | unique `request_id`; `reply_to` unique |
 | `app_settings` | preferences as one JSON row (including the Settings › Machine folders, empty by default) | revision-checked saves, 256 KiB cap |
 | `app_settings_recovery` | copy of a bad settings row before an explicit reset | |
-| `manual_reviews` | the user's own PASS (manual review) label per file (kept; the review page was removed) | bound to the content hash; stale when the file changes; not an approval |
+| `manual_reviews` | the user's own PASS (manual review) label per file (kept; the review page and its commands were removed, nothing reads it) | bound to the content hash; stale when the file changes; not an approval |
 | `notes` | Notes library pages | 2000 pages, 256 KiB each, stale saves refused |
 | `note_revisions` | earlier text of a page | last 20 per page |
 
@@ -69,11 +69,11 @@ The only browser-side storage is the sidebar-collapse flag in `localStorage`.
 
 ## Queues
 
-`queues/<name>.jsonl` (folder mode 0700) holds the event lines a scheduler or `scripts/adapters/lockdir-queue.sh` writes; `queues.rs` folds the last 256 KB (newest line per id wins) (no page draws it since Flow was trimmed; the command is kept). Read-only for the app.
+`queues/<name>.jsonl` (folder mode 0700) holds the event lines a scheduler or `scripts/adapters/lockdir-queue.sh` writes; the app no longer reads these files (the Queues view and `queues_view` were removed); existing files are kept as they are.
 
 ## Project boards
 
-`kanban/<project>.jsonl` (folder mode 0700) holds the event lines agents append for a project board; `kanban.rs` folds the last 256 KB (newest line per card id wins) (no page draws it since Flow was trimmed; the commands are kept, and the opt-in alert is switched in Settings › Notifications). Read-only for the app.
+`kanban/<project>.jsonl` (folder mode 0700) holds the event lines agents append for a project board; `kanban.rs` folds the last 256 KB (newest line per card id wins) only for the opt-in blocked-card alert, switched in Settings › Notifications (no page draws the boards; `kanban_projects` and `kanban_board` were removed). Read-only for the app.
 
 ## Tasks log and token counts
 
@@ -103,4 +103,4 @@ The only browser-side storage is the sidebar-collapse flag in `localStorage`.
 
 A path is accepted only if it passes these steps in order: no NUL byte; canonicalised (symlinks followed); valid UTF-8; not under `/proc`, `/sys` or `/dev`; no component matches the deny list (33 built-in patterns plus `*.iso` and any `deny_names`; case-insensitive; config can only add); inside an allow root or equal to an allowed file. Reads open beneath the allow root with `openat2` (no symlinks, no magic links), re-check device and inode, and refuse hard-linked files.
 
-`redact()` replaces obvious token shapes (private-key headers, `ghp_`-style, `github_pat_`, `sk-`, `AKIA`, `xox*-`, `Bearer …`, and quoted `key/secret/password/token` values of 12 or more characters) with `[redacted]`. It is best effort; the deny list is the main control. It is applied to demo messages on write and read, and to rendered views (review, notes preview, viewer pages). It is not applied to stored notes or bundles.
+`redact()` replaces obvious token shapes (private-key headers, `ghp_`-style, `github_pat_`, `sk-`, `AKIA`, `xox*-`, `Bearer …`, and quoted `key/secret/password/token` values of 12 or more characters) with `[redacted]`. It is best effort; the deny list is the main control. It is applied to rendered views (notes preview, viewer pages) and to the text of session lines, cards and messages the app reads. It is not applied to stored notes or bundles.

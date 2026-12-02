@@ -1,6 +1,7 @@
-//! A per-project board that agents keep current. Each project has one JSONL file in this app's private `kanban/` folder; an agent (or you) appends
-//! a line to create or move a card, and the newest line for a card id wins. The app only READS these files and draws the columns: it never edits a
-//! board, a project folder, or an agent's settings, and a card is data from an agent, never an approval.
+//! Per-project boards that agents keep current. Each project has one JSONL file in this app's private `kanban/` folder; an agent (or you) appends
+//! a line to create or move a card, and the newest line for a card id wins. No page draws the boards any more: the app only READS these files for
+//! the opt-in "a card is newly blocked" alert. It never edits a board, a project folder, or an agent's settings, and a card is data from an agent,
+//! never an approval.
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -65,38 +66,6 @@ pub(crate) fn read_tail(path: &std::path::Path) -> String {
     if start > 0 { s.split_once('\n').map(|x| x.1.to_string()).unwrap_or_default() } else { s }
 }
 fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
-
-#[derive(Serialize)]
-pub struct ProjectRow { name: String, cards: usize, active: usize, blocked: usize, last_t: i64 }
-#[derive(Serialize)]
-pub struct Board { project: String, cols: [&'static str; 5], cards: Vec<Card>, update_snippet: String, instruction: String, file: String }
-
-#[tauri::command]
-pub fn kanban_projects(window: tauri::WebviewWindow) -> Result<Vec<ProjectRow>, String> {
-    super::authorized(&window)?;
-    let d = dir()?; let now = now_s(); let mut out = Vec::new();
-    for e in std::fs::read_dir(&d).map_err(|_| "Cannot read the board folder")?.flatten().take(MAX_PROJECTS * 2) {
-        let n = e.file_name().to_string_lossy().into_owned();
-        let Some(name) = n.strip_suffix(".jsonl") else { continue };
-        if !super::mailbox::safe_name(name) { continue; }
-        let cards = fold(&read_tail(&e.path()), now);
-        out.push(ProjectRow { name: name.into(), cards: cards.len(), active: cards.iter().filter(|c| c.col == "active").count(), blocked: cards.iter().filter(|c| c.col == "blocked").count(), last_t: cards.iter().map(|c| c.t).max().unwrap_or(0) });
-        if out.len() >= MAX_PROJECTS { break; }
-    }
-    out.sort_by(|a, b| b.last_t.cmp(&a.last_t).then(a.name.cmp(&b.name)));
-    Ok(out)
-}
-#[tauri::command]
-pub fn kanban_board(window: tauri::WebviewWindow, project: String) -> Result<Board, String> {
-    super::authorized(&window)?;
-    if !super::mailbox::safe_name(&project) { return Err("Use letters, digits, dash, underscore or dot (at most 40) for the project name".into()); }
-    let path = dir()?.join(format!("{project}.jsonl"));
-    let p = path.to_string_lossy().into_owned();
-    if !super::hooksignal::snippet_safe(&p) { return Err("The board folder path has characters the snippet cannot carry safely".into()); }
-    let snippet = format!("jq -nc --arg id TASK-1 --arg col active --arg title \"Short title\" --arg by YOUR_NAME --arg note \"\" '{{t:(now|floor),id:$id,col:$col,title:$title,by:$by,note:$note}}' >> \"{p}\"");
-    let instruction = format!("Keep the project board current. When you queue, start, block, hand over for review or finish a task, append one line with this command (change id, col, title, by and note; col is one of queued, active, blocked, review, done; use the same id for the same task):\n{snippet}\nThe board is data for the person; it is not an approval and you must not wait on it.");
-    Ok(Board { project, cols: COLS, cards: fold(&read_tail(&path), now_s()), update_snippet: snippet, instruction, file: p })
-}
 
 fn alert_flag() -> Result<PathBuf, String> { Ok(super::app_data_dir()?.join("board-alert")) }
 pub fn alert_enabled() -> bool { alert_flag().ok().and_then(|p| std::fs::symlink_metadata(p).ok()).is_some_and(|m| m.is_file()) }
