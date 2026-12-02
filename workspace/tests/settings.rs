@@ -28,10 +28,29 @@ fn absent_settings_are_defaults_without_autowrite_and_unicode_roundtrips_after_r
 
 #[test]
 fn every_startup_page_choice_is_accepted(){
-    for page in ["board","agents","sessions","overview","flow","usage","notes","docs","settings"]{
+    for page in ["board","sessions","overview","flow","usage","notes","docs","settings"]{
         let mut s=AppSettings::default();s.default_page=page.into();assert!(s.validate().is_ok(),"{page}");
     }
-    let mut s=AppSettings::default();s.default_page="git".into();assert!(s.validate().is_err());
+    for page in ["agents","git","review","cc"]{
+        let mut s=AppSettings::default();s.default_page=page.into();assert!(s.validate().is_err(),"{page} is not a startup page");
+    }
+}
+
+#[test]
+fn a_saved_startup_page_that_was_removed_reads_as_the_board_and_keeps_everything_else(){
+    for page in ["agents","git","review"]{
+        let (_temp,path,mut store)=fixture();
+        let mut saved=AppSettings::default();saved.theme="light".into();saved.demo_mode=true;
+        let mut value=serde_json::to_value(&saved).unwrap();value["default_page"]=json!(page);
+        let raw_json=json!({"version":1,"settings":value}).to_string();seed(&path,4,1,&raw_json);
+        let read=store.settings_snapshot().unwrap();
+        assert_eq!(read.recovery,None,"{page}");assert!(read.writable);assert_eq!(read.revision,4);
+        assert_eq!(read.settings.default_page,"board","{page}");
+        assert_eq!(read.settings.theme,"light");assert!(read.settings.demo_mode,"the stored demo flag is kept");
+        assert_eq!(raw(&path).2,raw_json,"reading does not rewrite the stored row");
+        let next=store.settings_save(4,read.settings).unwrap();assert_eq!(next.settings.default_page,"board");
+        let mut s=next.settings;s.default_page=page.into();assert!(store.settings_save(next.revision,s).is_err(),"{page} cannot be saved again");
+    }
 }
 
 #[test]

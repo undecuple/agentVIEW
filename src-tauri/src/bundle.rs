@@ -71,8 +71,9 @@ fn parse(text: &str) -> Result<Bundle, String> {
     let raw: Raw = serde_json::from_str(text).map_err(|_| "That file is not a valid agentVIEW bundle")?;
     if raw.format != FORMAT { return Err("This bundle was made by a different format version".into()); }
     if hex(&compact(raw.payload.get())) != raw.payload_sha256 { return Err("The bundle's integrity check failed; it was changed or damaged".into()); }
-    let payload: Payload = serde_json::from_str(raw.payload.get()).map_err(|_| "That file is not a valid agentVIEW bundle")?;
+    let mut payload: Payload = serde_json::from_str(raw.payload.get()).map_err(|_| "That file is not a valid agentVIEW bundle")?;
     if payload.pages.len() > MAX_PAGES || payload.pages.iter().any(|p| p.body.len() > MAX_BODY) { return Err("The bundle exceeds the notes limits".into()); }
+    payload.settings.migrate();
     payload.settings.validate().map_err(|e| format!("The bundle's preferences are invalid: {e}"))?;
     Ok(Bundle { format: raw.format, app: raw.app, payload_sha256: raw.payload_sha256, payload })
 }

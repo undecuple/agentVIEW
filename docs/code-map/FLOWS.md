@@ -93,11 +93,13 @@ The Board (`ui/home.js`, the default startup page) draws `live_states`: one row 
 
 The attention queue flags sessions that ended with a non-zero exit or a signal, were interrupted, have unknown bootstrap, or are running with no output for over 10 minutes. "Stop all running" asks for a second click and then calls `live_stop_all`.
 
-## 5. Pre-PR review marking
+## 5. Pre-PR review marking (commands only)
+
+The Pre-PR review page was taken out of the UI. The `review_*` commands and the stored labels remain until a later change unregisters them; this is what they do when called.
 
 ```mermaid
 sequenceDiagram
-  participant UI as review.js
+  participant UI as caller
   participant R as review.rs
   participant P as core::policy
   participant S as Store

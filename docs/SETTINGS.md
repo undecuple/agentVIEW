@@ -6,8 +6,8 @@ and [usage source contracts](USAGE.md).
 
 ## Scope and persistence
 
-Settings cover app appearance, what closing the window does (stop sessions and quit by default, or keep running sessions in the background; see [live sessions](LIVE-SESSIONS.md)), the opt-in simulated demo workspace, an export/import bundle of preferences and notes, startup page (the Board by default; a saved choice such as Overview is kept)/preferred provider, remembered
-hierarchy/session filters, terminal font/blink/bounded in-memory scrollback,
+Settings cover app appearance, what closing the window does (stop sessions and quit by default, or keep running sessions in the background; see [live sessions](LIVE-SESSIONS.md)), an export/import bundle of preferences and notes, startup page (the Board by default; a saved choice such as Overview is kept; a saved page that was taken out of the app, such as Agents, Git or Pre-PR review, opens the Board when it is read, from the stored preferences or a bundle)/preferred provider, remembered
+session filters, terminal font/blink/bounded in-memory scrollback,
 usage defaults/optional visible-page refresh, and editable/reorderable quick
 presets. Defaults never start, resume, authenticate or configure a provider.
 Native provider models, permissions, login and global instruction files stay

@@ -33,7 +33,7 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Demo workspace | `workspace_snapshot` | main.rs | S | reads `agents`, `messages` |
 | | `workspace_send` | main.rs | S | inserts a message |
 | | `workspace_control` | main.rs | S | sets an agent's availability |
-| | `workspace_tick` | main.rs | S | delivers queued demo messages; called every 5 s only while the demo page is shown and the window is visible |
+| | `workspace_tick` | main.rs | S | delivers queued demo messages; no page calls it now |
 | | `workspace_open_docs` | main.rs | A | opens or focuses the document window |
 | Sessions | `live_probe` | live.rs | A, M | runs `<cli> --version` and `--help`; configures the manager and remembers what was reviewed (path, version, identity, SHA-256, flags) in the sessions store |
 | Sessions | `live_tools` | live.rs | A, M | restores a remembered inspection when the same file is unchanged (path, regular non-link file, not group/other writable, identity, SHA-256); never runs the CLI; lists configured and changed tools; a restored tool is re-hashed before each start |
@@ -112,17 +112,16 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 flowchart LR
   prefs["prefs.js"] --> S1["app_settings_snapshot / save / reset / apply"]
   settings["settings.js"] --> S2["app_about, app_diagnostics_export, app_quit"]
-  workspacejs["workspace.js (demo)"] --> W["workspace_*"]
   live["live.js"] --> L["live_probe/create/start/read/write/resize/stop/snapshot"]
   overview["overview.js"] --> O["live_activity, live_stop_all, usage_snapshot"]
   usage["usage.js"] --> U["usage_refresh / usage_snapshot"]
   notes["notes.js"] --> N["notes_*, bundle_*"]
-  review["review.js"] --> R["review_*"]
   cc["claudecfg.js"] --> C["claude_config_view"]
   fl["flow.js"] --> A2["live_activity, subagents_report"]
   wh["webhook.js"] --> W["webhook_status, webhook_save, webhook_clear, webhook_test"]
   bk["backup.js"] --> R["rclone_remotes, rclone_backup"]
-  gt["git.js"] --> G["git_repos, git_status"]
 ```
+
+No page calls the `workspace_*` demo commands (`workspace_open_docs` included), `review_*`, `git_*`, `queues_view`, `timeline_list` or the board commands other than `kanban_alert` now: their pages were taken out of the UI, the commands stay registered and their stored data is kept until they are unregistered in a later change. The GUI tests still call `workspace_open_docs` and the demo commands directly.
 
 `live.js` also reaches `live_rename`, `live_set_remote` and other session changes through its `mutate('<command>', args, message)` helper, so a plain search for `invoke('name')` misses them. Search for the bare command name in `ui/` before deciding a command is unused.
