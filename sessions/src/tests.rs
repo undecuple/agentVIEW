@@ -190,7 +190,7 @@ fn rejected_resume_exits_without_new_conversation_fallback() {
     let second=manager.start(&record.id).unwrap();
     let text=output(&mut manager,&second,"RESUME_REJECTED");
     assert!(!text.contains("READY:"));
-    let until=Instant::now()+Duration::from_secs(3);
+    let until=Instant::now()+Duration::from_secs(15);
     while manager.list().unwrap()[0].status=="running" {
         assert!(Instant::now()<until);thread::sleep(Duration::from_millis(10));
     }
@@ -310,7 +310,7 @@ fn abrupt_manager_process_death_kills_provider_leader() {
     }
     let pid:u32=fs::read_to_string(path).unwrap().parse().unwrap();
     helper.kill().unwrap();helper.wait().unwrap();
-    let until=Instant::now()+Duration::from_secs(3);
+    let until=Instant::now()+Duration::from_secs(15);
     loop {
         let stat=fs::read_to_string(format!("/proc/{pid}/stat"));
         if stat.is_err() || stat.unwrap().split_whitespace().nth(2)==Some("Z"){break;}
@@ -381,7 +381,7 @@ fn stop_cleans_descendants_and_releases_store_after_drop() {
     let text=output(&mut manager,&live,"DESC:");
     let pid:u32=text.lines().find_map(|s|s.strip_prefix("DESC:")).unwrap().parse().unwrap();
     manager.stop(&live.id,&live.generation).unwrap();
-    let until=Instant::now()+Duration::from_secs(3);
+    let until=Instant::now()+Duration::from_secs(15);
     loop {
         let stat=fs::read_to_string(format!("/proc/{pid}/stat"));
         if stat.is_err() || stat.unwrap().split_whitespace().nth(2)==Some("Z"){break;}

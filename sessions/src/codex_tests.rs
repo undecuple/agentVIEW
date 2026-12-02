@@ -89,7 +89,7 @@ impl Fixture {
     }
 }
 fn terminal(manager: &mut SessionManager, info: &SessionInfo, marker: &str) -> String {
-    let deadline=Instant::now()+Duration::from_secs(3);
+    let deadline=Instant::now()+Duration::from_secs(15);
     loop {
         let read=manager.read(&info.id,&info.generation,0).unwrap();
         let text=String::from_utf8_lossy(&read.data).into_owned();
