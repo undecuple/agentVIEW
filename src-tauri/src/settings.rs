@@ -7,7 +7,8 @@ use std::os::unix::fs::{DirBuilderExt,MetadataExt,OpenOptionsExt};
 
 #[tauri::command]
 pub fn app_settings_snapshot(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>)->Result<SettingsSnapshot,String>{
-    super::with_store(&window,&state,|s|s.settings_snapshot())
+    let close=tauri::Manager::state::<super::background::CloseBehavior>(&window);
+    super::with_store(&window,&state,|s|published(&close,s.settings_snapshot()))
 }
 // New Machine folders must exist and be free of symlinks. Those checks touch the filesystem (a stalled mount can hang
 // them), so they run on a blocking thread, outside the store lock, against the revision being replaced, and wait at most
@@ -15,16 +16,23 @@ pub fn app_settings_snapshot(window:tauri::WebviewWindow,state:tauri::State<'_,s
 // a stalled mount. The save itself still requires that revision, so nothing saved in between is overwritten unchecked.
 #[tauri::command]
 pub async fn app_settings_save(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>,expected_revision:u64,settings:AppSettings)->Result<SettingsSnapshot,String>{
-    let before=super::with_store(&window,&state,|s|s.settings_snapshot())?;
+    let close=tauri::Manager::state::<super::background::CloseBehavior>(&window);
+    let before=super::with_store(&window,&state,|s|published(&close,s.settings_snapshot()))?;
     settings.validate()?;
     if before.revision!=expected_revision{return Err("Settings changed in another view; reload before saving".into());}
     let new=settings.clone();
     tauri::async_runtime::spawn_blocking(move||super::machine::check_new(&before.settings,&new)).await.map_err(|_|"The Machine folders could not be checked".to_string())??;
-    super::with_store(&window,&state,|s|s.settings_save(expected_revision,settings))
+    super::with_store(&window,&state,|s|published(&close,s.settings_save(expected_revision,settings)))
+}
+/// A settings snapshot or committed write is published to the in-memory close preference while the store lock is
+/// still held, so they publish in order.
+fn published(close:&super::background::CloseBehavior,saved:Result<SettingsSnapshot,String>)->Result<SettingsSnapshot,String>{
+    let saved=saved?;close.remember(&saved.settings);Ok(saved)
 }
 #[tauri::command]
 pub fn app_settings_reset(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>,expected_revision:u64)->Result<SettingsSnapshot,String>{
-    super::with_store(&window,&state,|s|s.settings_reset(expected_revision))
+    let close=tauri::Manager::state::<super::background::CloseBehavior>(&window);
+    super::with_store(&window,&state,|s|published(&close,s.settings_reset(expected_revision)))
 }
 #[tauri::command]
 pub fn app_settings_apply(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>)->Result<u16,String>{
@@ -84,6 +92,20 @@ pub async fn app_diagnostics_export(window:tauri::WebviewWindow,state:tauri::Sta
 #[cfg(test)]
 mod tests{
     use super::*;
+    /// Save and reset publish the committed close preference; a failed write publishes nothing.
+    #[test]fn save_and_reset_publish_the_close_preference(){
+        let dir=tempfile::tempdir().unwrap();
+        let mut s=agent_app_workspace::Store::open(&dir.path().join("workspace.sqlite3")).unwrap();
+        let close=super::super::background::CloseBehavior::default();
+        let snap=published(&close,s.settings_snapshot()).unwrap();
+        assert_eq!(close.get(),Some(false),"a snapshot publishes");
+        let saved=published(&close,s.settings_save(snap.revision,AppSettings{close_behavior:"background".into(),..snap.settings.clone()})).unwrap();
+        assert_eq!(close.get(),Some(true),"save publishes");
+        assert!(published(&close,s.settings_reset(snap.revision)).is_err(),"a stale revision is refused");
+        assert_eq!(close.get(),Some(true),"a refused write publishes nothing");
+        published(&close,s.settings_reset(saved.revision)).unwrap();
+        assert_eq!(close.get(),Some(false),"reset publishes the default (stop)");
+    }
     #[test]fn diagnostic_versions_exclude_unstructured_text(){
         assert_eq!(numeric_version("codex-cli 0.165.0"),Some("0.165.0".into()));
         assert_eq!(numeric_version("2.1.316 (Claude Code)"),Some("2.1.316".into()));

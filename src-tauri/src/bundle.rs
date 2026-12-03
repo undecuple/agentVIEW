@@ -153,24 +153,30 @@ pub fn bundle_preview(window: tauri::WebviewWindow, state: tauri::State<super::W
 pub fn bundle_import(window: tauri::WebviewWindow, state: tauri::State<super::WorkspaceState>, name: String, include_settings: bool) -> Result<ImportResult, String> {
     super::authorized(&window)?;
     let b = read(&name)?;
-    super::with_store(&window, &state, |s| {
-        let existing = s.notes_list("")?;
-        if existing.len() + b.payload.pages.len() > MAX_PAGES { return Err("Importing would exceed the 2000-page notes limit".into()); }
-        let (mut added, mut renamed) = (0, 0);
-        for p in &b.payload.pages {
-            let clash = existing.iter().any(|m| m.shelf.eq_ignore_ascii_case(&p.shelf) && m.title.eq_ignore_ascii_case(&p.title));
-            let title = if clash { renamed += 1; format!("{} (imported)", p.title.chars().take(100).collect::<String>()) } else { p.title.clone() };
-            s.note_save(None, &p.shelf, &title, &p.body, None)?;
-            added += 1;
-        }
-        let mut applied = false;
-        if include_settings {
-            let now = s.settings_snapshot()?;
-            s.settings_save(now.revision, imported_settings(&b.payload.settings, &now.settings))?;
-            applied = true;
-        }
-        Ok(ImportResult { pages_added: added, pages_renamed: renamed, settings_applied: applied })
-    })
+    let close = tauri::Manager::state::<super::background::CloseBehavior>(&window);
+    super::with_store(&window, &state, |s| import_into(s, &b.payload, include_settings, &close))
+}
+
+/// The import itself, inside the store lock. Imported settings are published to the in-memory close preference
+/// after the save commits, under the same lock.
+fn import_into(s: &mut agent_app_workspace::Store, payload: &Payload, include_settings: bool, close: &super::background::CloseBehavior) -> Result<ImportResult, String> {
+    let existing = s.notes_list("")?;
+    if existing.len() + payload.pages.len() > MAX_PAGES { return Err("Importing would exceed the 2000-page notes limit".into()); }
+    let (mut added, mut renamed) = (0, 0);
+    for p in &payload.pages {
+        let clash = existing.iter().any(|m| m.shelf.eq_ignore_ascii_case(&p.shelf) && m.title.eq_ignore_ascii_case(&p.title));
+        let title = if clash { renamed += 1; format!("{} (imported)", p.title.chars().take(100).collect::<String>()) } else { p.title.clone() };
+        s.note_save(None, &p.shelf, &title, &p.body, None)?;
+        added += 1;
+    }
+    let mut applied = false;
+    if include_settings {
+        let now = s.settings_snapshot()?;
+        let saved = s.settings_save(now.revision, imported_settings(&payload.settings, &now.settings))?;
+        close.remember(&saved.settings);
+        applied = true;
+    }
+    Ok(ImportResult { pages_added: added, pages_renamed: renamed, settings_applied: applied })
 }
 
 #[cfg(test)]
@@ -226,6 +232,20 @@ mod tests {
         let text = pretty.replacen(&line, "", 1);
         assert!(!text.contains("resume_on_start"));
         text
+    }
+
+    /// An import with settings publishes the imported close preference, so the next close does not need the store.
+    #[test]
+    fn import_with_settings_publishes_the_close_preference() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = agent_app_workspace::Store::open(&dir.path().join("workspace.sqlite3")).unwrap();
+        let close = crate::background::CloseBehavior::default();
+        let payload = Payload { settings: AppSettings { close_behavior: "background".into(), ..AppSettings::default() }, pages: vec![] };
+        import_into(&mut store, &payload, false, &close).unwrap();
+        assert_eq!(close.get(), None, "pages only: the preference is untouched");
+        assert!(import_into(&mut store, &payload, true, &close).unwrap().settings_applied);
+        assert_eq!(close.get(), Some(true), "the imported preference is published");
+        assert_eq!(store.settings_snapshot().unwrap().settings.close_behavior, "background");
     }
 
     #[test]

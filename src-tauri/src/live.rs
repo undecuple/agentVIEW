@@ -336,6 +336,15 @@ pub fn shutdown(state:&LiveState)->Result<(),String>{
     let mut guard=state.manager.lock().map_err(|_| "Session manager lock failed during shutdown")?;
     if let Some(m)=guard.as_mut(){m.shutdown()?;}Ok(())
 }
+/// The lock, or None once `wait` has passed with it still held (std's Mutex has no timed lock) or when it is poisoned.
+fn lock_within<T>(m:&Mutex<T>,wait:Duration)->Option<std::sync::MutexGuard<'_,T>>{
+    let deadline=Instant::now()+wait;
+    loop{
+        match m.try_lock(){Ok(g)=>return Some(g),Err(std::sync::TryLockError::Poisoned(_))=>return None,Err(std::sync::TryLockError::WouldBlock)=>{}}
+        if Instant::now()>=deadline{return None;}
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 /// Close never blocks the UI waiting for a bootstrap/inspection operation.
 pub fn close_workspace(window:&tauri::Window,state:&LiveState)->bool{
     if state.closed.load(Ordering::Acquire){return true;}
@@ -368,6 +377,17 @@ impl LiveState {
         let mut guard=self.manager.try_lock().ok()?;
         match guard.as_mut(){Some(m)=>m.running_count().ok(),None=>Some(0)}
     }
+    /// Live session processes for the background close, waiting at most `wait` for a busy manager (the notifier holds it
+    /// while it reads the roster). Only checks the processes: no exit is recorded and nothing is written. None when the
+    /// manager stays busy or the workspace is closing; Some(0) when no session was ever used.
+    pub fn peek_alive(&self,wait:Duration)->Option<usize>{
+        if self.closing.load(Ordering::Acquire){return None;}
+        let guard=lock_within(&self.manager,wait)?;
+        Some(guard.as_ref().map_or(0,SessionManager::alive_count))
+    }
+    /// Test only: runs `while_held` with the manager lock held.
+    #[cfg(feature="workspace-e2e")]
+    pub fn hold_manager(&self,while_held:impl FnOnce()){let _g=self.manager.lock();while_held();}
     /// Stops every session for good before the process exits (quit control, idle exit). Waits for a busy manager; the cancel flag ends a stalled start.
     pub fn stop_for_exit(&self)->Result<(),String>{
         self.closing.store(true,Ordering::Release);self.cancel.store(true,Ordering::Release);
@@ -383,5 +403,28 @@ impl LiveState {
         let list={let mut guard=self.manager.try_lock().ok()?;guard.as_mut()?.probes(&usage_roots()).ok()?};
         let hooks=if states{super::attention::hook_lines()}else{std::collections::HashMap::new()};
         with_tails(|t|(agent_app_sessions::activities(&list,t),if states{super::attention::states(&list,t,&hooks)}else{Vec::new()})).ok()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests{
+    use super::*;
+    /// Holds the manager lock on another thread for `hold` (or until the returned sender is dropped when `hold` is None).
+    pub(crate) fn hold(state:&LiveState,hold:Option<Duration>)->(std::thread::JoinHandle<()>,std::sync::mpsc::Sender<()>){
+        let (held,(locked,is_locked),(release,wait))=(Arc::clone(&state.manager),std::sync::mpsc::channel(),std::sync::mpsc::channel::<()>());
+        let t=std::thread::spawn(move||{let _g=held.lock().unwrap();locked.send(()).unwrap();match hold{Some(d)=>std::thread::sleep(d),None=>{let _=wait.recv();}}});
+        is_locked.recv().unwrap();(t,release)
+    }
+    /// A short hold is waited for; a manager that stays busy gives "unknown" (None) within the bound.
+    #[test]fn peek_alive_waits_briefly_for_a_busy_manager(){
+        let state=LiveState::default();
+        let (t,_r)=hold(&state,Some(Duration::from_millis(50)));
+        assert_eq!(state.peek_alive(Duration::from_millis(500)),Some(0),"a short hold is waited for");
+        t.join().unwrap();
+        let (t,release)=hold(&state,None);
+        let start=Instant::now();
+        assert_eq!(state.peek_alive(Duration::from_millis(100)),None,"a long hold is not waited out");
+        assert!(start.elapsed()<Duration::from_secs(1),"the wait is bounded");
+        drop(release);t.join().unwrap();
     }
 }

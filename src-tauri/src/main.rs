@@ -174,8 +174,11 @@ fn main() {
         background::Startup::Exit(code) => std::process::exit(code),
         background::Startup::Run(listener) => Mutex::new(listener),
     };
+    let store = workspace_store();
+    let close = background::CloseBehavior::load(&store);
     tauri::Builder::default()
-        .manage(WorkspaceState(workspace_store()))
+        .manage(WorkspaceState(store))
+        .manage(close)
         .manage(live::LiveState::default())
         .manage(cfg.clone())
         .manage(docshare::DocsNote(note.clone()))
@@ -185,12 +188,12 @@ fn main() {
                     if let tauri::WindowEvent::CloseRequested { api, .. }=event { api.prevent_close(); }
                     background::hide(window.app_handle());
                     #[cfg(feature="workspace-e2e")]
-                    eprintln!("WORKSPACE_E2E close=hidden");
+                    { eprintln!("WORKSPACE_E2E close=hidden holds={}",workspace_e2e::holds()); background::CLOSE_DECIDED.fetch_add(1,std::sync::atomic::Ordering::SeqCst); }
                     return;
                 }
                 let accepted=live::close_workspace(window,&window.state::<live::LiveState>());
                 #[cfg(feature="workspace-e2e")]
-                eprintln!("WORKSPACE_E2E close={}",if accepted{"accepted"}else{"deferred"});
+                { eprintln!("WORKSPACE_E2E close={} holds={}",if accepted{"accepted"}else{"deferred"},workspace_e2e::holds()); background::CLOSE_DECIDED.fetch_add(1,std::sync::atomic::Ordering::SeqCst); }
                 if !accepted {
                     if let tauri::WindowEvent::CloseRequested { api, .. }=event { api.prevent_close(); }
                 }
@@ -206,6 +209,9 @@ fn main() {
             }
             #[cfg(feature="workspace-e2e")]
             if req.uri().path()=="/__workspace-close" {
+                // AGENT_APP_TEST_CLOSE_BUSY: the close lands while the store is held (as by a time-log commit on a busy disk)
+                // and, with "both", while the session manager is busy past the close's wait (as by the notifier's roster read).
+                match std::env::var("AGENT_APP_TEST_CLOSE_BUSY").as_deref() { Ok("store")=>workspace_e2e::hold_for_close(_ctx.app_handle(),false), Ok("both")=>workspace_e2e::hold_for_close(_ctx.app_handle(),true), _=>{} }
                 if let Some(window)=_ctx.app_handle().get_webview_window("workspace"){let _=window.close();}
                 return Response::builder().header("Content-Type","text/plain").body(b"closing".to_vec()).unwrap();
             }

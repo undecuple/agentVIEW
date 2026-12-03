@@ -157,6 +157,28 @@ fn a_second_shutdown_keeps_the_close_marks_and_shutdown_rewrites_only_what_it_st
 }
 
 #[test]
+fn alive_count_does_not_depend_on_recording_exits() {
+    let fixture=Fixture::new();let mut manager=fixture.manager();
+    let kept=manager.create("Kept running",&fixture.a).unwrap();
+    let ended=manager.create("Ended by itself",&fixture.b).unwrap();
+    let k=manager.start(&kept.id).unwrap();ready(&mut manager,&k);
+    let e=manager.start(&ended.id).unwrap();ready(&mut manager,&e);
+    // Every metadata write fails from here on, as when the database is locked or the disk refuses.
+    manager.connection.execute_batch("PRAGMA query_only=1").unwrap();
+    manager.write(&e.id,&e.generation,b"exit3\n").unwrap();
+    // Wait for the exit without counting (the wait does not reap), so the first count below is the first to see it.
+    let pid=manager.running[&e.id].child.as_ref().unwrap().id();
+    let until=Instant::now()+Duration::from_secs(5);
+    while !sys::exited(pid).unwrap() { assert!(Instant::now()<until,"session did not exit");thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(manager.alive_count(),1,"a failed exit write does not hide the session that still runs");
+    assert!(manager.running_count().is_err(),"recording the exit fails while writes are refused");
+    manager.connection.execute_batch("PRAGMA query_only=0").unwrap();
+    assert_eq!(manager.running_count().unwrap(),1);
+    manager.shutdown().unwrap();
+    assert_eq!(manager.alive_count(),0);
+}
+
+#[test]
 fn restart_is_idle_and_exact_resume_never_replays_input() {
     let fixture=Fixture::new();let mut manager=fixture.manager();
     let record=manager.create("Durable",&fixture.a).unwrap();
