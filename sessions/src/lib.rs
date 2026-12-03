@@ -451,6 +451,7 @@ impl SessionManager {
         if info.status == "bootstrapping" { return Err("This session is still being created; wait for it to finish before removing it".into()); }
         let tx = sql(self.connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
         sql(tx.execute("DELETE FROM usage_readings WHERE app_session_id=?1", params![id]))?;
+        sql(tx.execute("DELETE FROM usage_history WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM usage_sources WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM session_follows WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM sessions WHERE id=?1", params![id]))?;

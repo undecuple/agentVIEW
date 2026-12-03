@@ -35,9 +35,36 @@ provider and all recorded time/today/last 7/last 30 days. Days without a measure
 are not filled with zero. Source state, last check and last measurement appear
 per session. Historical measurements remain distinguishable from current checks.
 
-Subscription limits, actual API spend and estimated monetary cost remain separate
-and unavailable. Tokens do not establish a subscription percentage, and this view
-does not read credentials or query billing endpoints.
+## Plan pool and context
+
+The top of the page is the plan pool: the 7-day window (and the 5-hour one when
+the reading has it) as Claude Code last reported it to its status line, through
+the one-line snippet in Settings › Notifications › Plan limits. It is never
+estimated: "unknown" when the reading is older than 30 minutes or its reset
+time has passed, "n/a" with no reading. The bar has marks at 85 % and 90 %: above 85 % it reads "high"
+with a text-colour fill (never louder than "needs you"), above 90 % "near limit" in the error colour. The page
+re-reads that 4 KB file every 30 s while it is shown, so the age stays current.
+The Board has no pool column of its own: its plan figure is the 7-day part of the
+machine line, read from the same file with the same 30-minute rule and the same
+"high" / "near limit" word, so the two never disagree.
+
+Each session row also shows its context: the input (with cache reads and writes)
+of the newest measured Claude reply, or Codex's `last_token_usage.input_tokens`.
+It is a figure from the log, never a sum or an estimate; above 250k it reads
+"high", the word with a text-colour fill. It is stored as one extra key in the saved totals
+JSON, so older app versions read and write the same rows. The Board shows the
+same figure in an optional Context column (only once a session has one). While
+the Board is shown and the window is active it refreshes on the interval of
+Settings › Token usage › Refresh while visible, never more often than once every
+5 minutes, and not at all with "Manual only" (the default), where it shows the
+saved readings. Due is counted from the newest saved check, including one from
+before a restart or from the Usage page, so starting the app is not a refresh by
+itself. On the Board a high context is the word "high" in plain text. Times are relative ("12m ago"), with the
+absolute time in the tooltip.
+
+Actual API spend and estimated monetary cost remain unavailable. Tokens do not
+establish a subscription percentage, and this view does not read credentials or
+query billing endpoints.
 
 ## Sources and verification
 
@@ -73,6 +100,15 @@ historical readings rather than silently rebasing a conversation.
 
 Native `/clear`, `/new` or forks that create a different conversation inside the
 terminal are not automatically adopted: accounting follows the saved native ID.
+A reading is kept with the native ID it measured. When the saved ID changes (a
+follow or its undo), the next refresh moves the old conversation's reading to a
+history table keyed by session and conversation, and reads the newly saved
+conversation on its own (or brings back its kept reading, with its file identity,
+after an undo). Nothing is deleted: earlier conversations stay counted in the
+session's totals, the daily table and the provider cards (the row says "+N
+earlier conversations"), while the status, times and context are the current
+conversation's only, so the Board never shows the previous conversation's context
+or its "high" flag. Removing the session removes its kept readings too.
 
 Official references consulted for this milestone:
 

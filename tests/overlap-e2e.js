@@ -69,7 +69,7 @@
     if($('live-project')){$('live-project').textContent=long;$('live-name').textContent='Claude Code · Example long-named coordinator with a long label';
       $('live-identity').textContent=`${long} · App 0123456789abcdef0123456789abcdef · Provider 0123456789abcdef0123456789abcdef-0123 · 2.1.99 (Claude Code) · /nix/store/abcdefghijklmnopqrstuvwxyz0123456789-claude/bin/claude`;}
     for(const id of ['usage-agents','usage-days']){const tb=$(id);if(tb&&!tb.querySelector('[data-stress]')){
-      const tr=document.createElement('tr');tr.dataset.stress='1';for(const v of [id==='usage-agents'?'Example long-named coordinator / session 0123456789abcdef':'2026-11-23','123,456,789','98,765,432','1,234,567,890','12,345,678','2,469,135,780'])
+      const tr=document.createElement('tr');tr.dataset.stress='1';for(const v of [...(id==='usage-agents'?['Example long-named coordinator / session 0123456789abcdef','312.4k high']:['2026-11-23']),'123,456,789','98,765,432','1,234,567,890','12,345,678','2,469,135,780'])
         {const td=document.createElement('td');td.textContent=v;tr.append(td);}tb.append(tr);}}
   }
   try{

@@ -19,8 +19,12 @@ done
 export AGENT_APP_DATA_DIR="$run/data" AGENT_APP_CONFIG="$run/config/allowlist.toml"
 export AGENT_APP_TEST_POLL_MS=300 AGENT_APP_TEST_LIVE=1 AGENT_APP_TEST_CLAUDE="$run/claude-fixture" AGENT_APP_TEST_CODEX="$run/codex-fixture" AGENT_APP_TEST_PROJECT_ROOT="$run"
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
+mkdir -m700 "$run/data/signals"
 for phase in first restart autoresume; do
   export AGENT_APP_TEST_PHASE="$phase"
+  # A plan usage reading as a status line script writes it (7-day 87 %, 5-hour 40 %): the Usage pool bar reads it. Written again
+  # at the start of each phase, so a slow run never sees a reading older than the 30 min after which it reads "unknown".
+  printf '{"t":%s,"five":{"used_percentage":40,"resets_at":%s},"seven":{"used_percentage":87,"resets_at":%s}}' "$(date +%s)" "$(( $(date +%s) + 10000 ))" "$(( $(date +%s) + 200000 ))" > "$run/data/signals/claude-limits.json"
   # The second run left Claude running and closed: the app marks it as closed with the app; Codex was stopped by hand.
   if [ "$phase" = autoresume ]; then python3 -I - "$run/data/sessions/sessions.sqlite3" <<'PY'
 import sqlite3,sys
@@ -52,7 +56,7 @@ PY
     "$1" > "$2" 2>&1 & pid=$!
     trap '\''kill "$pid" 2>/dev/null || true'\'' EXIT
     for i in {1..1000}; do
-      for page in usage usage-daily tabs board-dark board-light board-papercolor-light board-papercolor-dark live-papercolor-dark live-papercolor-light switcher-papercolor-dark switcher-papercolor-light; do
+      for page in usage usage-daily usage-papercolor-dark usage-papercolor-light tabs board-dark board-light board-papercolor-light board-papercolor-dark live-papercolor-dark live-papercolor-light switcher-papercolor-dark switcher-papercolor-light; do
         if grep -q "WORKSPACE_E2E capture=$page" "$2" && [ ! -e "${3%.png}-$page.png" ]; then import -window root "${3%.png}-$page.png"; fi
       done
       if grep -q "WORKSPACE_E2E phase=" "$2"; then import -window root "$3"; break; fi

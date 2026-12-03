@@ -2,6 +2,7 @@
 // Board, the home page: who needs you now. One row per registered session from `live_states` (terminal tail and session
 // log, no hooks needed), waiting sessions first. Rows are patched in place by data-id; the read is the shared one in
 // states.js (every 5 s while the Board or Sessions is shown and the window is visible), so the tabs show the same states. It only reads: opening a row shows that session's tab, nothing is typed or sent.
+// The optional Context column comes from the usage reading in usage.js (refreshed at most once every 5 min while shown).
 (() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
   // The status language (words, dots, order) and the one live_states read are shared with the tabs and the switcher (states.js).
@@ -14,9 +15,9 @@
   function open(id,key){last=id;if(window.AppLive)AppLive.open(id,key);}
   function row(id){
     const tr=document.createElement('tr');tr.dataset.id=id;tr.tabIndex=0;tr.className='home-row';
-    for(let i=0;i<4;i++)tr.append(document.createElement('td'));
+    for(let i=0;i<5;i++)tr.append(document.createElement('td'));
     const dot=document.createElement('span'),word=document.createElement('span');dot.className='home-dot';dot.setAttribute('aria-hidden','true');word.className='home-word';
-    tr.children[0].append(dot,' ',word);tr.children[0].className='home-state';tr.children[1].className='home-name';tr.children[2].className='home-idle';tr.children[3].className='home-line';
+    tr.children[0].append(dot,' ',word);tr.children[0].className='home-state';tr.children[1].className='home-name';tr.children[2].className='home-idle';tr.children[3].className='home-line';tr.children[4].className='home-ctx';
     tr.onclick=()=>open(id);
     // Opened by a key: the terminal is focused only after that key is released (see AppLive.hold), so a held Enter never
     // reaches the CLI. A repeat is never an open.
@@ -33,16 +34,20 @@
       :rows&&!rows.length?'No sessions yet — + New session on the Sessions page':'';
     set($('home-empty'),empty);$('home-empty').title=error;$('home-empty').hidden=!empty;$('home-table').hidden=!list.length;
     renderResume();
+    // The Context column appears only once a session has a context figure (from the Usage page's reading, see usage.js).
+    const U=window.AppUsage,anyCtx=!!U&&list.some(r=>U.context(r.id));
+    if(($('home-table').dataset.ctx==='on')!==anyCtx){if(anyCtx)$('home-table').dataset.ctx='on';else delete $('home-table').dataset.ctx;}
     const keep=new Set(list.map(r=>r.id));
     for(const tr of [...body.children])if(!keep.has(tr.dataset.id))tr.remove();
     list.forEach((r,i)=>{
-      const tr=[...body.children].find(x=>x.dataset.id===r.id)||row(r.id),[st,name,idle,line]=tr.children;
+      const tr=[...body.children].find(x=>x.dataset.id===r.id)||row(r.id),[st,name,idle,line,ctx]=tr.children;
       const state=NAME[r.state]?r.state:'working';
       tr.dataset.state=state;set(st.children[0],DOT[state]);set(st.children[1],NAME[state]);set(name,r.label);
       // The dot pulses once when the session enters needs you, not again when the Board is shown later.
       st.children[0].classList.toggle('pulse',S.fresh(r.id));
       set(idle,state==='working'?'—':S.dur(Math.max(0,Math.floor(Date.now()/1000)-r.since)));
       set(line,[...((r.last_line_redacted||'').trim()||'—')].slice(0,80).join(''));
+      {const c=anyCtx?U.context(r.id):null;set(ctx,c?c.text:anyCtx?'n/a':'');ctx.dataset.high=String(!!c&&c.high);const t=c?c.title:'';if(ctx.title!==t)ctx.title=t;}
       const since=new Date(r.since*1000).toLocaleString(),tip=`${NAME[state]} since ${since}: ${r.reason}`;
       if(tr.title!==tip){tr.title=tip;tr.setAttribute('aria-label',`${r.label}, ${NAME[state]}, ${r.reason}. Enter opens its terminal.`);}
       if(body.children[i]!==tr)body.insertBefore(tr,body.children[i]||null);
@@ -65,6 +70,8 @@
   const resumeLater=()=>readRoster().then(()=>{if(shown())renderResume();});
   function read(){return Promise.all([S.read(),shown()?resumeLater():null]);}
   S.subscribe(()=>{render();if(shown())resumeLater();});
+  // usage.js loads after this file and announces each new usage reading with this event.
+  window.addEventListener('agentview:usage',render);
   AppNav.onShow('board',()=>{render();resumeLater();});
   $('home-resume').onclick=()=>{if(window.AppLive)AppLive.resumeAll();};
   // The next session that needs you after the given id (the row focused, or the one opened last), wrapping around; the

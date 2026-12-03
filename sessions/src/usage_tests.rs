@@ -62,6 +62,8 @@ fn claude_coherent_revisions_deduplicate_normalize_and_do_not_store_content(){
     assert_eq!(measured.daily[0].totals.total_tokens,Some(42));assert_eq!(measured.daily[1].totals.total_tokens,Some(56));
     assert_eq!(measured.daily[0].totals.input_tokens,Some(41));assert_eq!(measured.daily[1].totals.input_tokens,Some(55));
     assert_eq!(f.refresh().totals,measured.totals);
+    // The context is the newest message's input (20 + 30 + 5), kept across a restart, never a sum.
+    assert_eq!(measured.context_tokens,Some(55));assert_eq!(f.manager.usage_snapshot().unwrap().sessions[0].context_tokens,Some(55));
     let metadata=fs::read(f.base.join("metadata/sessions.sqlite3")).unwrap();
     assert!(!metadata.windows(b"SYNTHETIC_PRIVATE_CONTENT_NEVER_STORE".len()).any(|w|w==b"SYNTHETIC_PRIVATE_CONTENT_NEVER_STORE"));
     assert!(!serde_json::to_string(&f.manager.usage_snapshot().unwrap()).unwrap().contains("PRIVATE_CONTENT"));
@@ -100,6 +102,7 @@ fn codex_cumulative_usage_daily_deltas_repeat_resume_and_restart_do_not_double_c
     let measured=f.refresh();assert_eq!(measured.status,"ok");assert_eq!(measured.totals.input_tokens,Some(160));assert_eq!(measured.totals.total_tokens,Some(195));
     assert_eq!(measured.totals.output_tokens,Some(35));assert_eq!(measured.totals.cached_input_tokens,Some(60));assert_eq!(measured.totals.cache_creation_input_tokens,None);
     assert_eq!(measured.daily[0].totals.total_tokens,Some(120));assert_eq!(measured.daily[1].totals.total_tokens,Some(75));
+    assert_eq!(measured.context_tokens,Some(99999),"Codex context is the last turn's input, apart from the totals");
     assert_eq!(f.refresh().totals,measured.totals);
     drop(f.manager);f.manager=SessionManager::open_unconfigured(&f.base.join("metadata")).unwrap();
     assert_eq!(f.manager.usage_snapshot().unwrap().sessions[0].totals,measured.totals);
@@ -123,7 +126,7 @@ fn missing_source_truncation_rotation_and_counter_reset_keep_historical_measurem
 #[test]
 fn partial_last_line_is_ignored_until_committed_and_unknowns_are_not_zero(){
     let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
-    write(&path,&[]);let empty=f.refresh();assert_eq!(empty.status,"no_usage");assert_eq!(empty.totals,UsageTotals::default());
+    write(&path,&[]);let empty=f.refresh();assert_eq!(empty.status,"no_usage");assert_eq!(empty.totals,UsageTotals::default());assert_eq!(empty.context_tokens,None);
     let first=claude(&r,"one","2026-11-21",10,2,0);write(&path,&[first]);
     let second=serde_json::to_string(&claude(&r,"two","2026-11-22",5,3,0)).unwrap();
     OpenOptions::new().append(true).open(&path).unwrap().write_all(second.as_bytes()).unwrap();
@@ -214,4 +217,64 @@ fn registered_sessions_are_not_read_and_large_sources_and_day_sets_are_bounded()
     let start=chrono::NaiveDate::from_ymd_opt(2000,1,1).unwrap();
     let rows:Vec<Value>=(0..4097).map(|i|claude(&r,&format!("bounded-message-{i}"),&(start+chrono::Duration::days(i)).to_string(),1,0,0)).collect();
     write(&path,&rows);let too_many_days=f.refresh();assert_eq!(too_many_days.status,"too_large");assert_eq!(too_many_days.totals,measured.totals);
+}
+
+#[test]
+fn context_from_an_older_row_without_the_key_is_unknown_and_failed_reads_keep_the_last_one(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"one","2026-11-21",100,200,0)]);assert_eq!(f.refresh().context_tokens,Some(300));
+    fs::rename(&path,path.with_extension("old")).unwrap();let missing=f.refresh();assert_eq!(missing.status,"missing");assert_eq!(missing.context_tokens,Some(300));
+    // A row written by an app version without the key reads as unknown, not zero.
+    f.manager.connection.execute("UPDATE usage_readings SET totals='{\"input_tokens\":300}'",[]).unwrap();
+    let old=f.manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(old.context_tokens,None);assert_eq!(old.totals.input_tokens,Some(300));
+}
+
+#[test]
+fn following_another_conversation_keeps_the_old_reading_counted_and_shows_only_the_current_context(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"long","2026-11-21",1000,299_000,0)]);
+    let long=f.refresh();assert_eq!(long.context_tokens,Some(300_000));assert_eq!(long.totals.input_tokens,Some(300_000));assert_eq!(long.earlier_conversations,0);
+    // Follow a short conversation in the same folder (a different log file, so a different inode).
+    let old=r.provider_session_id.clone().unwrap();let new=Uuid::new_v4().to_string();
+    f.manager.switch(&r.id,&old,&new,"manual").unwrap();let followed=f.manager.get(&r.id).unwrap();
+    // Before the next refresh the old conversation's context is not shown for the new one, but its counts are kept.
+    let pending=f.manager.usage_snapshot().unwrap().sessions.remove(0);
+    assert_eq!(pending.status,"conversation_changed");assert_eq!(pending.context_tokens,None);
+    assert_eq!(pending.totals,long.totals);assert_eq!(pending.daily.len(),1);assert_eq!(pending.earlier_conversations,1);
+    // A read that fails for the new conversation shows none of the old one's context and drops none of its counts.
+    let missing=f.refresh();assert_eq!(missing.status,"missing");assert_eq!(missing.context_tokens,None);assert_eq!(missing.totals,long.totals);
+    assert_eq!(f.manager.connection.query_row("SELECT count(*) FROM usage_history",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    let short_path=f.path(&followed);write(&short_path,&[claude(&followed,"short","2026-11-22",40,10,5)]);
+    let short=f.refresh();assert_eq!(short.status,"ok");assert_eq!(short.context_tokens,Some(55));assert_eq!(short.earlier_conversations,1);
+    // Totals and the daily rows add both conversations: 300,000 + 55 input, one day each.
+    assert_eq!(short.totals.input_tokens,Some(300_055));assert_eq!(short.totals.total_tokens,Some(300_057));
+    assert_eq!(short.daily.iter().map(|d|(d.date.as_str(),d.totals.input_tokens)).collect::<Vec<_>>(),vec![("2026-11-21",Some(300_000)),("2026-11-22",Some(55))]);
+    assert_eq!(f.refresh().totals,short.totals,"a repeat refresh does not count the earlier conversation twice");
+    // After a restart the same figures come back from the store.
+    drop(f.manager);f.manager=SessionManager::open_unconfigured(&f.base.join("metadata")).unwrap();
+    let again=f.manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(again.totals,short.totals);assert_eq!(again.context_tokens,Some(55));
+    // Undo goes back to the long conversation: its kept reading returns with its file identity, and the short one is kept.
+    f.manager.undo_follow(&r.id,&new,&old).unwrap();
+    let before=f.manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(before.context_tokens,Some(300_000));assert_eq!(before.totals,short.totals);
+    let back=f.refresh();assert_eq!(back.status,"ok");assert_eq!(back.context_tokens,Some(300_000));assert_eq!(back.totals,short.totals);assert_eq!(back.earlier_conversations,1);
+    // Even when the long conversation's log is gone, nothing of either conversation is lost.
+    fs::remove_file(&path).unwrap();let gone=f.refresh();assert_eq!(gone.status,"missing");assert_eq!(gone.totals,short.totals);assert_eq!(gone.context_tokens,Some(300_000));
+    // Its log replaced by another file keeps the old identity check (a restored reading kept its device and inode).
+    write(&path,&[claude(&r,"other","2026-11-23",1,0,0)]);assert_eq!(f.refresh().status,"source_replaced");
+    // Removing the session removes its kept readings too.
+    f.manager.remove(&r.id).unwrap();
+    assert_eq!(f.manager.connection.query_row("SELECT count(*) FROM usage_history",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
+fn a_store_from_before_the_history_table_gets_it_on_open_and_keeps_its_readings(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"one","2026-11-21",10,0,0)]);let measured=f.refresh();assert_eq!(measured.status,"ok");
+    let dir=f.base.join("metadata");drop(f.manager);
+    // As the previous version left it: schema 3 and no history table.
+    let c=rusqlite::Connection::open(dir.join("sessions.sqlite3")).unwrap();c.execute_batch("DROP TABLE usage_history").unwrap();drop(c);
+    let mut manager=SessionManager::open_unconfigured(&dir).unwrap();
+    assert_eq!(manager.connection.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+    let again=manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(again.totals,measured.totals);assert_eq!(again.earlier_conversations,0);
+    let mut view=SessionManager::open_usage_view(&dir).unwrap();assert_eq!(view.usage_snapshot().unwrap().sessions[0].totals,measured.totals);
 }

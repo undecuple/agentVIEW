@@ -40,14 +40,15 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 ## sessions/sessions.sqlite3 (owner: `sessions::SessionManager`)
 
 - `manager.lock` takes an exclusive file lock for the life of the manager so only one app instance owns the store.
-- A second connection (`UsageView`, used by `usage_snapshot` and `usage_refresh`) has no lock and runs no migration, and it has its own mutex so a slow usage refresh never blocks terminal reads. It only writes `usage_readings`.
+- A second connection (`UsageView`, used by `usage_snapshot` and `usage_refresh`) has no lock and runs no migration, and it has its own mutex so a slow usage refresh never blocks terminal reads. It only writes `usage_readings` and `usage_history`.
 - Migrations are tracked by `user_version` (now 3); later columns (`remote_control`, `exit_info`, `exit_at`) are added by checking `pragma_table_info`. Open refuses a newer schema. On open, `running` and `launching` become `interrupted` and `bootstrapping` becomes `bootstrap_unknown`; nothing is relaunched and no input is replayed. A session the app stops while closing gets `exit_info` "closed with the app"; Stop process and Stop all clear `exit_info`, so the optional resume at startup can tell the two apart. In the same transaction, each close first clears the marks of earlier closes and turns `interrupted` rows that have a saved session ID (not resumed in that run) into `stopped`, so only the last close counts. Close writes only the sessions it stopped: one that ended by itself keeps `exited` and its exit, and a second close request in the same run (the deferred close closing the window again) passes through without a second shutdown.
 
 | Table | Purpose |
 |---|---|
 | `sessions` | up to 64 registered sessions: label, folder, executable identity, provider, provider session id, status, Remote Control flag, exit status and time |
 | `usage_sources` | binds a Codex session to its record file |
-| `usage_readings` | numeric counters per session, with source identity and a status such as `ok`, `partial`, `identity_mismatch`, `counter_reset` or `too_large` |
+| `usage_readings` | numeric counters per session for the conversation it follows now, with source identity and a status such as `ok`, `partial`, `identity_mismatch`, `counter_reset` or `too_large` |
+| `usage_history` | readings of conversations a session followed before, keyed by session and native conversation ID; still counted in totals; added with `CREATE TABLE IF NOT EXISTS` (older versions ignore it) |
 
 ## Files the app writes
 

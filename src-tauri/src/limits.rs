@@ -30,18 +30,24 @@ pub fn parse(bytes: &[u8]) -> Option<Limits> {
     let l = Limits { t, five: window(v.get("five")), seven: window(v.get("seven")) };
     (l.five.is_some() || l.seven.is_some()).then_some(l)
 }
-pub fn read() -> Option<Limits> {
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(file().ok()?).ok()?;
-    let m = f.metadata().ok()?;
-    if !m.is_file() { return None; }
+/// At most `MAX_BYTES` of a regular file. Opened with O_NONBLOCK (so a FIFO or device put in its place never blocks the open)
+/// and O_NOFOLLOW (no symlink); the type is checked on the open handle, then blocking mode is restored for the read.
+fn small_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path).ok()?;
+    if !f.metadata().ok()?.is_file() { return None; }
+    use std::os::fd::AsRawFd;
+    let fd = f.as_raw_fd();
+    // SAFETY: fd is the open descriptor owned by `f` for the duration of both calls.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 { return None; }
     let mut buf = Vec::new();
     (&mut f).take(MAX_BYTES + 1).read_to_end(&mut buf).ok()?;
-    if buf.len() as u64 > MAX_BYTES { return None; }
-    parse(&buf)
+    (buf.len() as u64 <= MAX_BYTES).then_some(buf)
 }
+pub fn read() -> Option<Limits> { parse(&small_file(&file().ok()?)?) }
 /// The alert threshold in percent (1..=100), or None when off.
 pub fn threshold() -> Option<u32> {
-    let s = std::fs::read_to_string(threshold_file().ok()?).ok()?;
+    let s = String::from_utf8(small_file(&threshold_file().ok()?)?).ok()?;
     s.trim().parse::<u32>().ok().filter(|n| (1..=100).contains(n))
 }
 /// Windows at or over the threshold whose data is fresh and whose reset time has not passed; each is reported once per reset time.
@@ -62,15 +68,20 @@ pub fn crossings(l: &Limits, now: i64, th: u32, sent: &mut std::collections::Has
 #[derive(Serialize)]
 pub struct LimitsStatus { file: String, snippet: String, exists: bool, limits: Option<Limits>, age_s: Option<i64>, threshold: Option<u32> }
 
+/// Async, with the file work on a blocking thread: it never runs on the UI thread, whatever is at those paths.
 #[tauri::command]
-pub fn claude_limits_status(window: tauri::WebviewWindow, threshold: Option<u32>) -> Result<LimitsStatus, String> {
+pub async fn claude_limits_status(window: tauri::WebviewWindow, threshold: Option<u32>) -> Result<LimitsStatus, String> {
     super::authorized(&window)?;
+    tauri::async_runtime::spawn_blocking(move || status(threshold)).await.map_err(|_| "Could not read the plan limits".to_string())?
+}
+fn status(threshold: Option<u32>) -> Result<LimitsStatus, String> {
     if let Some(n) = threshold {
         let tf = threshold_file()?;
         if n == 0 { if std::fs::symlink_metadata(&tf).is_ok() { std::fs::remove_file(&tf).map_err(|_| "Could not save the setting")?; } }
         else if (1..=100).contains(&n) {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tf).map_err(|_| "Could not save the setting")?;
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(&tf).map_err(|_| "Could not save the setting")?;
+            if !f.metadata().map_err(|_| "Could not save the setting")?.is_file() { return Err("Could not save the setting".into()); }
             f.write_all(n.to_string().as_bytes()).map_err(|_| "Could not save the setting")?;
         } else { return Err("Choose 1 to 100, or 0 to switch the alert off".into()); }
     }
@@ -82,12 +93,26 @@ pub fn claude_limits_status(window: tauri::WebviewWindow, threshold: Option<u32>
     let snippet = format!("(f=\"{p}\"; t=$(mktemp \"$f.XXXXXX\") && {{ printf '%s' \"$input\" | jq -c '{{t:(now|floor),five:.rate_limits.five_hour,seven:.rate_limits.seven_day}}' > \"$t\" && mv -f \"$t\" \"$f\" || rm -f \"$t\"; }})");
     let limits = read();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    Ok(LimitsStatus { file: p, snippet, exists: path.is_file(), limits, age_s: limits.map(|l| (now - l.t).max(0)), threshold: self::threshold() })
+    let exists = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    Ok(LimitsStatus { file: p, snippet, exists, limits, age_s: limits.map(|l| (now - l.t).max(0)), threshold: self::threshold() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn a_fifo_symlink_or_oversized_file_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good"); std::fs::write(&good, b"{}").unwrap();
+        assert_eq!(small_file(&good).as_deref(), Some(&b"{}"[..]));
+        let fifo = dir.path().join("fifo"); let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // Without O_NONBLOCK this open waits for a writer forever; the test would hang here.
+        let (tx, rx) = std::sync::mpsc::channel(); let f2 = fifo.clone();
+        std::thread::spawn(move || { let _ = tx.send(small_file(&f2)); });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).expect("opening a FIFO must not block"), None);
+        let link = dir.path().join("link"); std::os::unix::fs::symlink(&good, &link).unwrap(); assert!(small_file(&link).is_none());
+        let big = dir.path().join("big"); std::fs::write(&big, vec![b' '; MAX_BYTES as usize + 1]).unwrap(); assert!(small_file(&big).is_none());
+    }
     #[test] fn parses_and_range_checks() {
         let l = parse(br#"{"t":1700000000,"five":{"used_percentage":12.5,"resets_at":1700003600},"seven":null}"#).unwrap();
         assert_eq!((l.five.unwrap().pct, l.seven), (12.5, None));
