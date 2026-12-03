@@ -10,6 +10,7 @@
 use agent_app_sessions::{Probe, TailSummary, Turn};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Terminal bytes inspected per session (the visible screen and some scrollback).
@@ -291,23 +292,46 @@ pub fn classify(o: &Observed) -> (State, String, Option<i64>) {
 
 // ---- Hook lines, matched by session id -----------------------------------------------------------------------------
 
+/// Where the last look stopped in one hook file: the path it read and the byte offset after its last complete line.
+type HookPos = Option<(PathBuf, u64)>;
 #[derive(Default)]
-struct HookTail { claude: Option<u64>, codex: Option<u64>, last: HashMap<String, Hook> }
+struct HookTail { claude: HookPos, codex: HookPos, last: HashMap<String, Hook> }
 static HOOKS: Mutex<Option<HookTail>> = Mutex::new(None);
 
 /// New hook lines since the last look (the first look starts at the last 64 KiB). Latest line per session id. Call it
 /// outside the transcript-cache lock: it opens files.
 pub fn hook_lines() -> HashMap<String, Hook> {
-    let Ok(mut g) = HOOKS.lock() else { return HashMap::new() };
-    let h = g.get_or_insert_with(HookTail::default);
-    for (path, off) in [(super::hooksignal::file(), &mut h.claude), (super::hooksignal::codex_file(), &mut h.codex)] {
-        let Ok(path) = path else { continue };
-        let off = off.get_or_insert_with(|| super::hooksignal::file_len(&path).saturating_sub(64 * 1024));
+    let paths = [super::hooksignal::file().ok(), super::hooksignal::codex_file().ok()];
+    hook_lines_in(&HOOKS, paths, super::hooksignal::file_len, super::hooksignal::read_new)
+}
+
+/// The hook lock is held only to copy where each file was read up to and to publish what a read found, never while a
+/// file is opened or read, so a slow hook file delays only its own reader. A read is published only when the stored
+/// position is still the one it started from; otherwise another reader has already moved that file on (and stored its
+/// lines), and this read is dropped, so a position never goes back.
+fn hook_lines_in(tail: &Mutex<Option<HookTail>>, paths: [Option<PathBuf>; 2], len: impl Fn(&Path) -> u64,
+    mut read: impl FnMut(&Path, &mut u64) -> Vec<super::hooksignal::Signal>) -> HashMap<String, Hook> {
+    let lock = || tail.lock().unwrap_or_else(|e| e.into_inner());
+    let start: [HookPos; 2] = { let mut g = lock(); let h = g.get_or_insert_with(HookTail::default); [h.claude.clone(), h.codex.clone()] };
+    let mut got: [Option<((PathBuf, u64), Vec<super::hooksignal::Signal>)>; 2] = [None, None];
+    for (i, path) in paths.into_iter().enumerate() {
+        let Some(path) = path else { continue };
+        let mut off = match &start[i] { Some((p, o)) if *p == path => *o, _ => len(&path).saturating_sub(64 * 1024) };
+        let mut lines = Vec::new();
         for _ in 0..8 {
-            let got = super::hooksignal::read_new(&path, off);
-            if got.is_empty() { break; }
-            for s in got { h.last.insert(s.session, Hook { t: s.t, kind: s.kind }); }
+            let new = read(&path, &mut off);
+            if new.is_empty() { break; }
+            lines.extend(new);
         }
+        got[i] = Some(((path, off), lines));
+    }
+    let mut g = lock();
+    let h = g.get_or_insert_with(HookTail::default);
+    for (i, slot) in [&mut h.claude, &mut h.codex].into_iter().enumerate() {
+        let Some((pos, lines)) = got[i].take() else { continue };
+        if *slot != start[i] { continue; }
+        *slot = Some(pos);
+        for s in lines { h.last.insert(s.session, Hook { t: s.t, kind: s.kind }); }
     }
     if h.last.len() > 256 { let mut v: Vec<_> = h.last.drain().collect(); v.sort_by_key(|(_, x)| -x.t); v.truncate(128); h.last = v.into_iter().collect(); }
     h.last.clone()
@@ -315,7 +339,9 @@ pub fn hook_lines() -> HashMap<String, Hook> {
 
 // ---- Since -----------------------------------------------------------------------------------------------------------
 
-static SINCE: Mutex<Option<HashMap<String, (State, i64)>>> = Mutex::new(None);
+/// Per app session id: the state last published and since when it has held.
+type Since = HashMap<String, (State, i64)>;
+static SINCE: Mutex<Option<Since>> = Mutex::new(None);
 /// "2026-11-24T10:00:00Z" to unix seconds.
 fn parse_utc(s: &str) -> Option<i64> {
     let b = s.as_bytes();
@@ -333,35 +359,51 @@ fn parse_utc(s: &str) -> Option<i64> {
 
 pub(crate) fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
 
+/// What one session looks like now, read with no state lock held.
+struct Seen { id: String, label: String, state: State, reason: String, hint: Option<i64>, shown: Option<String> }
+
 /// States for a roster copied under the manager lock. Runs outside it (terminal tails and logs); `hooks` comes from
 /// [`hook_lines`], read before the transcript cache is locked.
 pub fn states(probes: &[Probe], tails: &agent_app_sessions::TailCache, hooks: &HashMap<String, Hook>) -> Vec<SessionState> {
     let now = now_s();
     tails.retain(&probes.iter().map(|p| p.info.id.as_str()).collect::<Vec<_>>());
-    let mut since = SINCE.lock().ok();
-    let map = since.as_mut().map(|g| g.get_or_insert_with(HashMap::new));
-    let mut out = Vec::with_capacity(probes.len());
-    let mut seen_now: HashMap<String, (State, i64)> = HashMap::new();
-    for p in probes {
-        let s = &p.info;
-        let (tail, input_at) = p.pty_tail_marked(PTY_TAIL);
-        let lines = screen_lines_marked(&tail, tail.len() >= PTY_TAIL, input_at);
-        let screen = read_screen(&lines);
-        let (_, idle_ms) = p.output();
-        let transcript = if p.running { p.transcript(tails) } else { None };
-        let native = s.provider_session_id.as_deref().unwrap_or(&s.id);
-        let o = Observed { running: p.running, status: &s.status, exit_info: s.exit_info.as_deref(), idle_ms, screen,
-            transcript: transcript.as_ref(), hook: hooks.get(native), launched: p.started_at, now };
-        let (state, reason, hint) = classify(&o);
-        let hint = hint.or_else(|| if state == State::Stopped { s.exit_at.as_deref().and_then(parse_utc) } else { None });
-        let prev = map.as_ref().and_then(|m| m.get(&s.id).copied());
-        let first_seen = match prev { Some((st, t)) if st == state => t, _ => now };
-        let at = hint.map_or(first_seen, |h| h.min(now));
-        seen_now.insert(s.id.clone(), (state, first_seen));
-        out.push(SessionState { id: s.id.clone(), label: s.label.clone(), state, since: at, reason, last_line_redacted: shown_line(state, &lines, &screen) });
-    }
-    if let Some(m) = map { *m = seen_now; }
-    out
+    stamped(&SINCE, probes, |p| observe(p, tails, hooks, now), now)
+}
+
+/// The terminal tail, the provider log (through the transcript cache) and the classification of one session.
+fn observe(p: &Probe, tails: &agent_app_sessions::TailCache, hooks: &HashMap<String, Hook>, now: i64) -> Seen {
+    let s = &p.info;
+    let (tail, input_at) = p.pty_tail_marked(PTY_TAIL);
+    let lines = screen_lines_marked(&tail, tail.len() >= PTY_TAIL, input_at);
+    let screen = read_screen(&lines);
+    let (_, idle_ms) = p.output();
+    let transcript = if p.running { p.transcript(tails) } else { None };
+    let native = s.provider_session_id.as_deref().unwrap_or(&s.id);
+    let o = Observed { running: p.running, status: &s.status, exit_info: s.exit_info.as_deref(), idle_ms, screen,
+        transcript: transcript.as_ref(), hook: hooks.get(native), launched: p.started_at, now };
+    let (state, reason, hint) = classify(&o);
+    let hint = hint.or_else(|| if state == State::Stopped { s.exit_at.as_deref().and_then(parse_utc) } else { None });
+    Seen { id: s.id.clone(), label: s.label.clone(), state, reason, hint, shown: shown_line(state, &lines, &screen) }
+}
+
+/// Observes every session with no lock held; the since lock is taken only to copy the map before and to publish after.
+/// An entry is published only when it is still the one this read started from; otherwise another reader published
+/// meanwhile, its entry stays (it is never moved back) and this read only reports its own state against it.
+fn stamped<P>(since: &Mutex<Option<Since>>, items: &[P], observe: impl FnMut(&P) -> Seen, now: i64) -> Vec<SessionState> {
+    let lock = || since.lock().unwrap_or_else(|e| e.into_inner());
+    let start: Since = lock().clone().unwrap_or_default();
+    let seen: Vec<Seen> = items.iter().map(observe).collect();
+    let mut g = lock();
+    let map = g.get_or_insert_with(HashMap::new);
+    // Forget sessions that left the roster, unless another reader changed their entry meanwhile.
+    map.retain(|id, v| seen.iter().any(|s| s.id == *id) || start.get(id) != Some(v));
+    seen.into_iter().map(|s| {
+        let current = map.get(&s.id).copied();
+        let first_seen = match current { Some((st, t)) if st == s.state => t, _ => now };
+        if current == start.get(&s.id).copied() { map.insert(s.id.clone(), (s.state, first_seen)); }
+        let at = s.hint.map_or(first_seen, |h| h.min(now));
+        SessionState { id: s.id, label: s.label, state: s.state, since: at, reason: s.reason, last_line_redacted: s.shown }
+    }).collect()
 }
 
 #[cfg(test)]
@@ -574,5 +616,54 @@ mod tests {
         assert_eq!(parse_utc("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_utc("2026-11-24T10:00:00Z"), Some(1_795_514_400));
         assert_eq!(parse_utc("nonsense"), None);
+    }
+
+    fn seen(id: &str, state: State) -> Seen { Seen { id: id.into(), label: id.into(), state, reason: String::new(), hint: None, shown: None } }
+    #[test] fn since_is_read_with_no_lock_held_and_a_lost_race_never_moves_it_back() {
+        let since: Mutex<Option<Since>> = Mutex::new(Some(HashMap::from([("a".to_string(), (State::Working, 50)), ("gone".to_string(), (State::Idle, 10))])));
+        // A slower read starts from Working@50; while it observes (lock free), a newer read publishes Idle@200.
+        let out = stamped(&since, &[()], |_| {
+            assert!(since.try_lock().is_ok(), "the since lock is held while a session is observed");
+            let newer = stamped(&since, &[()], |_| seen("a", State::Idle), 200);
+            assert_eq!(newer[0].since, 200);
+            seen("a", State::Working)
+        }, 100);
+        let map = since.lock().unwrap().clone().unwrap();
+        assert_eq!(map.get("a"), Some(&(State::Idle, 200)), "the newer entry stays");
+        assert_eq!(map.get("gone"), None, "a session that left the roster is forgotten");
+        assert_eq!((out[0].state, out[0].since), (State::Working, 100), "the slower read reports its own state, not published");
+        // Without a race the state is published and its start time is kept while the state holds.
+        let out = stamped(&since, &[()], |_| seen("a", State::Idle), 300);
+        assert_eq!(out[0].since, 200);
+        let out = stamped(&since, &[()], |_| seen("a", State::Working), 400);
+        assert_eq!(out[0].since, 400);
+        assert_eq!(since.lock().unwrap().as_ref().unwrap().get("a"), Some(&(State::Working, 400)));
+    }
+    #[test] fn hook_files_are_read_with_no_lock_held_and_a_lost_race_never_moves_back() {
+        use super::super::hooksignal::Signal;
+        let sig = |t: i64| Signal { t, session: "s1".into(), cwd: String::new(), kind: "permission_prompt".into(), message: String::new() };
+        let tail: Mutex<Option<HookTail>> = Mutex::new(None);
+        let path = PathBuf::from("/nonexistent/claude-notify.jsonl");
+        // The newer read: from 0 up to 200, one line at t=200.
+        let newer = |_p: &Path, off: &mut u64| { assert!(tail.try_lock().is_ok(), "the hook lock is held during a read"); if *off < 200 { *off = 200; vec![sig(200)] } else { vec![] } };
+        let mut first = true;
+        let got = hook_lines_in(&tail, [Some(path.clone()), None], |_| 0, |_p: &Path, off: &mut u64| {
+            assert!(tail.try_lock().is_ok(), "the hook lock is held during a read");
+            if !std::mem::take(&mut first) { return vec![]; }
+            // While this slower read is in the file, a newer one reads further and publishes.
+            hook_lines_in(&tail, [Some(path.clone()), None], |_| 0, newer);
+            *off = 100;
+            vec![sig(100)]
+        });
+        let g = tail.lock().unwrap();
+        let h = g.as_ref().unwrap();
+        assert_eq!(h.claude, Some((path.clone(), 200)), "the offset never goes back");
+        assert_eq!(h.last.get("s1").map(|x| x.t), Some(200), "the older line does not replace the newer one");
+        assert_eq!(got.get("s1").map(|x| x.t), Some(200));
+        drop(g);
+        // A read that was not raced continues from the stored offset and publishes.
+        let got = hook_lines_in(&tail, [Some(path.clone()), None], |_| 0, |_p: &Path, off: &mut u64| if *off == 200 { *off = 300; vec![sig(300)] } else { assert_eq!(*off, 300); vec![] });
+        assert_eq!(got.get("s1").map(|x| x.t), Some(300));
+        assert_eq!(tail.lock().unwrap().as_ref().unwrap().claude, Some((path, 300)));
     }
 }
