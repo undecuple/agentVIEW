@@ -81,6 +81,13 @@
   AppNav.onShow('settings',()=>run({}));
 })();
 (() => {
+  // The opt-in blocked-card alert (kanban_alert); it lived on the Flow board card before that card was removed.
+  const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
+  async function run(a){try{const on=await invoke('kanban_alert',a);$('board-alert').checked=on;$('board-alert-state').textContent=on?'On.':'Off.';}catch(e){$('board-alert-state').textContent=String(e);}}
+  $('board-alert').onchange=()=>run({enabled:$('board-alert').checked});
+  AppNav.onShow('settings',()=>run({}));
+})();
+(() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
   const fmtAge=s=>s<90?'just now':s<5400?`${Math.round(s/60)} min ago`:`${Math.round(s/3600)} h ago`;
   function show(s){

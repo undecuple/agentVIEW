@@ -227,8 +227,6 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/roles.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/roles.js"))),
         "/issuehelper.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/issuehelper.js"))),
         "/projwrite.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/projwrite.js"))),
-        "/board.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/board.js"))),
-        "/queues.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/queues.js"))),
         "/away.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/away.js"))),
         "/flow.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/flow.js"))),
         "/filesaccess.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/filesaccess.js"))),

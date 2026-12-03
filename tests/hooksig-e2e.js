@@ -73,22 +73,20 @@
     $('show-flow').click();
     await until(()=>$('tasks-body').textContent.includes('60 + 400 cached'),'tasks table shows fresh tokens with the cache read apart');
     assert(!$('tasks-body').textContent.includes('sk-ant'),'tasks table: no key');
-    await until(()=>[...$('board-project').options].some(o=>o.value==='proj-a'),'board project listed');
-    await until(()=>$('board-cols').querySelector('[data-col=active] [data-id=T-1]')&&$('board-cols').querySelector('[data-col=blocked] [data-id=T-2]'),'cards in their columns (newest line wins)');
-    assert($('board-cols').querySelector('[data-id=T-1]').textContent.includes('Write tests')&&$('board-cols').querySelector('[data-id=T-1]').textContent.includes('half done'),'title kept and note shown');
-    assert(!$('board-save-md').disabled,'save-as-Markdown is offered for a board with cards');
-    $('board-save-md').click();await until(()=>$('pw-dialog').open&&$('pw-new').value.includes('## Blocked (1)')&&$('pw-new').value.includes('Write tests')&&$('pw-name').value==='BOARD.md','the Markdown snapshot opens in the project-write dialog, named BOARD.md');
-    assert(!$('pw-new').value.includes('ignored'),'the snapshot leaves out ignored lines');$('pw-cancel').click();assert(!$('pw-dialog').open,'dialog closes without writing');
-    assert($('board-cols').querySelector('[data-id=T-3]').classList.contains('stale'),'an active card with no update for an hour is marked');
-    assert(!$('board-cols').textContent.includes('ignored'),'a line with an invalid id is ignored');
-    assert($('board-instr').value.includes('>> "')&&$('board-instr').value.includes('not an approval'),'agent instruction shown');
+    // The Flow page no longer shows the project board or the queues; their commands are kept and checked directly.
+    assert(!$('board-cols')&&!$('queues-card'),'Flow has no board or queues card');
+    assert((await invoke('kanban_projects')).some(p=>p.name==='proj-a'),'board project listed');
+    {const b=await invoke('kanban_board',{project:'proj-a'}),card=id=>b.cards.find(c=>c.id===id);
+     assert(card('T-1')?.col==='active'&&card('T-2')?.col==='blocked','cards in their columns (newest line wins)');
+     assert(card('T-1').title.includes('Write tests')&&card('T-1').note.includes('half done'),'title kept and note kept');
+     assert(card('T-3')&&Date.now()/1000-card('T-3').t>3600,'an active card with no update for an hour is reported with its time');
+     assert(!JSON.stringify(b.cards).includes('ignored'),'a line with an invalid id is ignored');
+     assert(b.instruction.includes('>> "')&&b.instruction.includes('not an approval'),'agent instruction offered');}
     await until(async()=>(await invoke('attention_list',{})).some(a=>a.kind==='board'&&a.text.includes('Deploy')&&a.text.includes('is blocked')),'a blocked card is listed (opt-in)');
     assert(!(await invoke('attention_list',{})).some(a=>a.kind==='board'&&a.text.includes('Old active')),'only blocked cards alert');
-    assert($('board-alert').checked,'the opt-in checkbox shows it is on');
-    await until(()=>!$('queues-card').hidden&&$('queues-body').querySelector('[data-queue=gpu] [data-id=run-1]'),'queues card appears with a running job');
-    assert($('queues-body').querySelector('[data-id=run-1]').textContent.includes('Over its estimate'),'a run past its estimate is marked');
-    const ws=[...$('queues-body').querySelectorAll('[data-id^=w-]')].map(r=>r.dataset.id);assert(ws.join()==='w-1,w-2','waiting jobs shown in scheduler order');
-    assert($('queues-body').querySelector('[data-kind=reserved]').textContent.includes('quiet run'),'reservation shown');
+    assert(await invoke('kanban_alert',{}),'the opt-in alert is still on');
+    {const q=(await invoke('queues_view')).find(q=>q.name==='gpu');assert(q&&q.running.some(r=>r.id==='run-1'&&r.over),'queue: a running job past its estimate is marked');
+     assert(q.waiting.map(r=>r.id).join()==='w-1,w-2','waiting jobs in scheduler order');assert(q.reserved.some(r=>(r.note||'').includes('quiet run')),'reservation kept');}
     $('show-overview').click();
     await until(()=>$('away-toggle').textContent==="I'm stepping away",'away button starts off');
     $('away-toggle').click();

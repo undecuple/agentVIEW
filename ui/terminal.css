@@ -287,9 +287,42 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .int-row[data-state=partial] .int-state{color:var(--text)}
 .int-row[data-state=missing] .int-state,.int-detail{color:var(--muted)}
 .int-dot{display:inline-block;width:1.4em}
+.int-row:focus{outline:1px solid var(--primary,var(--accent));outline-offset:-1px}
 .int-how{margin:0 0 4px;font-size:12px}
 .int-brief-head{display:flex;align-items:center;gap:8px;min-height:28px;margin-top:8px;font-size:12px}
 .int-brief-head h3{margin:0}
 :root[data-theme] .int-brief-head button{min-height:24px;padding:2px 8px;font-size:12px;margin-left:auto}
 .int-brief{margin:4px 0 0;padding:8px;border-top:1px solid var(--line);white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;color:var(--text)}
 .int-brief:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:-1px}
+/* Flow: what each session's subagents are doing. One line per subagent (dot + word, what, model, tokens, time) under a one-line
+   session total; Files and Tasks are one line until they have rows. State colours: green running, dim done/quiet; the warning
+   colour only marks "inherits main model" (with the words). Never primary except focus. */
+.flow-head{display:flex;align-items:center;gap:8px;min-height:28px;font-size:12px;white-space:nowrap}
+.flow-head h3,.flow-head h4{margin:0}
+.flow-head.flow-sub{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}
+.flow-help{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help}
+.flow-help:focus-visible,.flow-go:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+.flow-tools{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0;overflow:hidden;color:var(--muted)}
+.flow-tools>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.flow-tools label{display:flex;align-items:center;gap:4px;margin:0}
+:root[data-theme] .flow-tools button,:root[data-theme] .flow-tools select{min-height:24px;height:24px;padding:0 8px;font-size:12px;line-height:22px}
+:root[data-theme] .flow-tools select{padding-right:24px}
+#flow .flow-line{max-width:none;margin:4px 0;font-size:12px;line-height:20px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root[data-theme] .flow-go{min-height:0;height:20px;padding:0 2px;border:0;background:transparent;color:var(--text);font-size:12px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+:root[data-theme] .flow-go:not(:disabled):hover{background:transparent;color:var(--strong,var(--text))}
+#subs-table{table-layout:fixed;width:100%;font-size:12px;margin:4px 0}
+#subs-table th{padding:0 8px;height:24px;text-align:left}
+#subs-table th:nth-child(1){width:13ch}#subs-table th:nth-child(3){width:34ch}#subs-table th:nth-child(4){width:9ch}#subs-table th:nth-child(5){width:9ch}
+:root[data-theme] #subs-table td{height:27px;padding:0 8px;font-size:12px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;border-top:1px solid var(--line)}
+:root[data-theme] #subs-table .flow-group td{color:var(--muted);border-top:1px solid var(--line-strong)}
+#subs-table .flow-group strong{color:var(--strong,var(--text));font-weight:400}
+.flow-dot{display:inline-block;width:1em}
+.flow-row[data-state=running] .flow-state{color:var(--green)}
+.flow-row[data-state=finished] .flow-state,.flow-row[data-state=stale] .flow-state{color:var(--muted)}
+.flow-row[data-state=stale] .flow-dot{opacity:.7}
+.flow-tok,.flow-time{color:var(--muted);text-align:right}
+#subs-table th:nth-child(4),#subs-table th:nth-child(5){text-align:right}
+/* Warning orange, not the needs-you amber; light themes darken it toward the text colour for 4.5:1 on the card. */
+.flow-inherit{color:var(--orange)}
+:root[data-theme=light] .flow-inherit,:root[data-theme=papercolor-light] .flow-inherit{color:color-mix(in srgb,var(--orange) 70%,var(--text))}
+@media (forced-colors:active){.flow-inherit{text-decoration:underline}}

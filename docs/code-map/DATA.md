@@ -68,11 +68,11 @@ The only browser-side storage is the sidebar-collapse flag in `localStorage`.
 
 ## Queues
 
-`queues/<name>.jsonl` (folder mode 0700) holds the event lines a scheduler or `scripts/adapters/lockdir-queue.sh` writes; `queues.rs` folds the last 256 KB (newest line per id wins) and the Flow page draws it (`ui/queues.js`). Read-only for the app.
+`queues/<name>.jsonl` (folder mode 0700) holds the event lines a scheduler or `scripts/adapters/lockdir-queue.sh` writes; `queues.rs` folds the last 256 KB (newest line per id wins) (no page draws it since Flow was trimmed; the command is kept). Read-only for the app.
 
 ## Project boards
 
-`kanban/<project>.jsonl` (folder mode 0700) holds the event lines agents append for a project board; `kanban.rs` folds the last 256 KB (newest line per card id wins) and the Flow page draws it (`ui/board.js`). Read-only for the app.
+`kanban/<project>.jsonl` (folder mode 0700) holds the event lines agents append for a project board; `kanban.rs` folds the last 256 KB (newest line per card id wins) (no page draws it since Flow was trimmed; the commands are kept, and the opt-in alert is switched in Settings › Notifications). Read-only for the app.
 
 ## Tasks log and token counts
 
