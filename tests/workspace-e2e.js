@@ -32,6 +32,46 @@
       const gitNote=$('git-note').textContent;
       AppNav.navigate('cc');await until(()=>$('cc-projects').textContent!=='—','Claude config loads when opened without a click');
       AppNav.navigate('git');await until(()=>$('git-note').textContent!==gitNote||$('git-repo').options.length>0,'Git loads when opened without a click');
+      // Flow: subagents per session; Files and Tasks are one line pointing at their hooks until they have rows; one shared 5 s tick while shown.
+      assert(!AppFlowTick.running(),'no Flow tick while another page is shown');
+      AppNav.navigate('flow');
+      assert(!$('flow-svg')&&!$('flow-wrap')&&!$('queues-card')&&!$('board-card')&&!$('board-cols')&&!$('flow-tl'),'Flow has no diagram, queues, project board or recent activity');
+      assert(AppFlowTick.running(),'the shared tick runs while Flow is shown');
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
+      try{assert(!AppFlowTick.running(),'the Flow tick stops while the window is hidden');}finally{delete document.hidden;}
+      document.dispatchEvent(new Event('visibilitychange'));assert(AppFlowTick.running(),'the Flow tick runs again when the window is visible');
+      await until(()=>$('flow').dataset.sessions!==undefined,'the Subagents card loads when opened without a click');
+      {const nativeInvoke=AppIPC.invoke;let runs=0;AppIPC.invoke=(c,a)=>{if(c==='workflows_report')runs++;return nativeInvoke(c,a);};
+       try{$('flow-reload').click();await until(()=>runs>0,'the page Reload also reloads workflow runs');}finally{AppIPC.invoke=nativeInvoke;}}
+      {// Stubbed reads: Codex-only sessions, a subagent whose type chose its own model, a failed read, a filter that matches nothing.
+       const nativeInvoke=AppIPC.invoke,sid='0b0e5a5e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';let mode='codex';
+       const row=(id,name,provider)=>({id,display_name:name,label:'',project:'p',provider,status:'running',running:true,idle_ms:0});
+       const sub={id:'a1',kind:'Explore',description:'Find callers',state:'running',depth:1,age:5,tokens:null,tokens_why:'running; counted when it finishes',model:'claude-haiku-4-5',requested_model:null,inherits_main:false,duration:10};
+       AppIPC.invoke=(c,a)=>{
+         if(c==='live_activity')return Promise.resolve(mode==='codex'?[row('codex-x','Codex only','codex')]:[row('codex-x','Codex only','codex'),row(sid,'Claude one','claude')]);
+         if(c==='subagents_report')return mode==='fail'?Promise.reject('stub read error'):Promise.resolve({note:'',refused:null,sessions:[{session:sid,skipped:0,truncated:false,more_files:false,search_truncated:false,found:true,main_model:'claude-opus-5-5',subs:[sub]}]});
+         if(c==='files_access_report')return Promise.resolve([{t:1700000000,session:'abcdefgh-x',project:'p',kind:'read',tool:'Read',path:'/srv/example/a.txt',hidden:false}]);
+         return nativeInvoke(c,a);};
+       try{
+         $('flow-reload').click();await until(()=>$('flow-empty').hidden&&!$('subs-empty').hidden&&$('subs-empty').textContent==='No Claude sessions','with only Codex sessions Flow says "No Claude sessions", not "No sessions yet"');
+         mode='claude';$('flow-reload').click();await until(()=>$('subs-body').querySelectorAll('.flow-row').length===1&&!$('subs-table').hidden,'a stubbed subagent row is drawn');
+         assert($('subs-body').querySelector('.flow-nomodel')?.textContent==='no model set'&&!$('subs-body').querySelector('.flow-inherit'),'a subagent whose first reply is not the main model is not flagged as inheriting it');
+         mode='fail';$('flow-reload').click();await until(()=>$('subs-note').textContent.includes('stub read error'),'a failed read shows on the note line');
+         assert(!$('subs-body').children.length&&$('subs-table').hidden,'a failed read clears the rows instead of leaving them as they were');
+         $('files-kind').value='write';await $('files-kind').onchange();
+         assert(!$('files-empty').hidden&&$('files-empty').textContent==='Nothing for this filter'&&$('files-table').hidden&&!$('files-tools').hidden,'Files accessed says when the filter matches nothing');
+       }finally{AppIPC.invoke=nativeInvoke;}
+       $('files-kind').value='all';await $('files-kind').onchange();$('flow-reload').click();}
+      await until(()=>!$('files-empty').hidden&&$('files-empty').textContent==='Needs the files hook — Claude config › Integration'&&$('files-tools').hidden&&$('files-table').hidden,'Files accessed is one line until it has rows');
+      await until(()=>!$('tasks-empty').hidden&&$('tasks-empty').textContent==='Needs the tasks hooks — Claude config › Integration'&&$('tasks-tools').hidden,'Tasks is one line until it has rows');
+      for(const id of ['files-empty','tasks-empty'])assert($(id).getBoundingClientRect().height<=24,`${id} is one line`);
+      assert(!$('flow').querySelector('.card-head p'),'no paragraphs on the Flow cards');
+      $('tasks-empty').querySelector('[data-int="tasks"]').click();
+      await until(()=>!$('cc').hidden&&document.querySelector('#cc-tabs [data-cc-tab="integration"]').getAttribute('aria-selected')==='true'&&document.activeElement?.matches?.('#int-rows .int-row[data-key="tasks"]'),'the tasks hook line opens Claude config › Integration with focus on the tasks row');
+      AppNav.navigate('flow');$('files-empty').querySelector('[data-int="files"]').click();
+      await until(()=>!$('cc').hidden&&document.activeElement?.matches?.('#int-rows .int-row[data-key="files"]'),'the files hook line focuses the files row');
+      AppNav.navigate('flow');assert(AppFlowTick.running(),'the tick runs again when Flow is shown');AppNav.navigate('git');
+      assert(!AppFlowTick.running(),'the Flow tick stops when Flow is left');
       {const first=[...document.querySelectorAll('.rail .nav-item')].find(b=>b.id!=='show-board'&&b.offsetParent!==null);
        document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'1',altKey:true,bubbles:true}));assert(first.classList.contains('active')&&$('home').hidden,'Alt+1 still opens the first page after the Board');}
       document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'0',altKey:true,bubbles:true}));await until(()=>!$('settings').hidden,'Alt+0 opens Settings');

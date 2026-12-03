@@ -640,10 +640,9 @@
         await until(()=>$('ov-time-body').children.length>=2,'time per project card lists both projects');
         assert($('ov-time-body').textContent.includes('min'),'durations are shown');
         $('show-flow').click();
-        await until(()=>$('flow-tl-body').children.length>=1,'flow lists recent activity');assert(/started|quiet|finished|stopped/.test($('flow-tl-body').textContent),'activity rows describe a state change');
-        await until(()=>$('flow-svg').querySelectorAll('.flow-sess').length===2,'flow shows both registered sessions');
-        assert($('flow-svg').querySelectorAll('.flow-prov').length===2&&$('flow-svg').querySelectorAll('.flow-sess[data-state=running]').length===2,'flow shows two providers and both sessions running');
-        const fc=$('flow').cloneNode(true);fc.querySelector('#board-card')?.remove();fc.querySelector('#queues-card')?.remove();assert(!/approv|waiting for (a )?decision/i.test(fc.textContent.replace(/approvals are made[^.]*\./i,'')),'flow shows no approval state (the process diagram and activity; the board and queue cards explain that they are data)');
+        await until(()=>Number($('flow').dataset.sessions)>=1&&$('flow-empty').hidden&&(!$('subs-empty').hidden||!$('subs-table').hidden),'flow reads the registered Claude session and shows its subagents card');
+        assert(!$('flow-svg')&&!$('flow-tl')&&!$('queues-card')&&!$('board-card'),'flow has no diagram, recent activity, queues or board');
+        assert(!/approv|waiting for (a )?decision/i.test($('flow').textContent),'flow shows no approval state');
         $('show-live').click();
       }
       assert((await snapshot()).filter(s=>s.status==='running').length===2,'two project sessions coexist');

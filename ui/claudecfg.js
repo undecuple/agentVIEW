@@ -151,7 +151,9 @@
     const on=rows.filter(x=>x.state==='installed').map(x=>x.name.toLowerCase()),part=rows.filter(x=>x.state==='partial').map(x=>x.name.toLowerCase());
     $('int-brief-meta').textContent=`from live state: ${on.length?on.join(', '):'nothing extra installed'}${part.length?` · partial, left out: ${part.join(', ')}`:''}`;
   }
-  async function load(){
+  let loading=Promise.resolve();
+  function load(){return loading=fill();}
+  async function fill(){
     const my=++seq;
     const keys=['settings','signals','codex','files','tasks','limits','wait'];
     const got=await Promise.allSettled([invoke('claude_settings_view',{integration:true}),invoke('claude_hook_status'),invoke('codex_hook_status'),invoke('files_access_status'),invoke('tasks_status'),invoke('claude_limits_status',{}),invoke('wait_alert',{})]);
@@ -169,5 +171,11 @@
   $('cc-reload').addEventListener('click',()=>{if(!$('cc-pane-integration').hidden)load();});
   let close=null;
   window.addEventListener('agentview:preferences',e=>{const c=e.detail?.close_behavior;if(c===close)return;const was=close;close=c;if(was!==null&&!$('cc-pane-integration').hidden&&document.body.dataset.page==='cc')load();});
-  window.AppIntegration={load,get rows(){return rows.map(x=>({key:x.key,state:x.state,detail:x.detail,snippet:!!x.snippet}));},get brief(){return brief;}};
+  // Flow's hook lines land here: after the newest load has drawn the rows, the hook's row gets keyboard focus and is scrolled into view.
+  async function reveal(key){
+    let p;do{p=loading;await p.catch(()=>{});}while(p!==loading);
+    const tr=[...document.querySelectorAll('#int-rows .int-row')].find(r=>r.dataset.key===key);if(!tr||$('cc-pane-integration').hidden)return;
+    tr.tabIndex=-1;tr.scrollIntoView({block:'nearest'});tr.focus({preventScroll:true});
+  }
+  window.AppIntegration={load,reveal,get rows(){return rows.map(x=>({key:x.key,state:x.state,detail:x.detail,snippet:!!x.snippet}));},get brief(){return brief;}};
 })();

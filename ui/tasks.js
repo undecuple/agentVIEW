@@ -2,7 +2,6 @@
 // Workflow runs come from Claude Code's own run records; only state, counts and times are shown, never prompts or outputs.
 (() => {
   const $=id=>document.getElementById(id),invoke=(c,a={})=>AppIPC.invoke(c,a);
-  let timer=null;
   const dur=s=>{if(s==null)return '';if(s<60)return s+' s';const m=Math.floor(s/60);return m<60?m+' min '+(s%60)+' s':Math.floor(m/60)+' h '+(m%60)+' min';};
   const day=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
   const num=n=>Number(n).toLocaleString();
@@ -25,8 +24,9 @@
     let rep;
     try{rep=await invoke('tasks_report',{limit:150});}catch(e){$('tasks-empty').textContent=String(e);$('tasks-empty').hidden=false;$('tasks-table').hidden=true;return;}
     const rows=rep.rows,body=$('tasks-body');body.replaceChildren();
-    $('tasks-empty').textContent='Nothing logged yet. Add the hooks in Settings (Claude Code hooks: tasks).';
-    $('tasks-empty').hidden=rows.length>0;$('tasks-table').hidden=!rows.length;totals(rows);
+    // Until the log has rows the card is one line pointing at the hooks; the totals and Reload appear with the first row.
+    if(!rows.length)need();
+    $('tasks-empty').hidden=rows.length>0;$('tasks-tools').hidden=!rows.length;$('tasks-table').hidden=!rows.length;totals(rows);
     for(const r of rows){const k=r.tokens,fresh=k?k.input+k.output+k.cache_creation:0;
       const tr=cells(document.createElement('tr'),[new Date(r.start*1000).toLocaleString(),r.project||'',r.label,r.duration==null?'':dur(r.duration),k?num(fresh)+(k.cache_read?' + '+num(k.cache_read)+' cached':''):(r.end==null?'':'n/a'),r.state]);
       tr.children[2].className='mono';
@@ -39,16 +39,21 @@
     const body=$('wfruns-body');body.replaceChildren();
     $('wfruns-empty').textContent='No workflow runs found.';
     $('wfruns-empty').hidden=runs.length>0;$('wfruns-table').hidden=!runs.length;
-    $('wfruns-note').textContent=rep.note+(rep.skipped?` ${rep.skipped} record${rep.skipped===1?'':'s'} could not be read and ${rep.skipped===1?'was':'were'} skipped.`:'')+(rep.truncated?' Folder limits were reached, so older runs are not listed.':'');
+    // One line, only when something was left out; the format note stays in its tooltip.
+    const note=[rep.skipped?`${rep.skipped} record${rep.skipped===1?'':'s'} skipped (unreadable)`:'',rep.truncated?'older runs not listed (folder limits)':''].filter(Boolean).join(' · ');
+    $('wfruns-note').textContent=note;$('wfruns-note').hidden=!note;$('wfruns-note').title=rep.note;
     for(const r of runs){const tr=cells(document.createElement('tr'),[r.start?new Date(r.start*1000).toLocaleString():'',r.id,r.name,r.state,r.agents==null?'':String(r.agents),r.duration_ms==null?'':dur(Math.round(r.duration_ms/1000)),r.tokens==null?'':r.tokens.toLocaleString()]);
       tr.children[1].className='mono';body.append(tr);}
   }
   const load=()=>{loadTasks();loadRuns();};
-  const start=()=>{stop();load();timer=setInterval(()=>{if(!document.hidden)loadTasks();},5000);};
-  const stop=()=>{if(timer){clearInterval(timer);timer=null;}};
+  // The one-line empty state with its link to the hook's row in Claude config › Integration (flow.js opens [data-int] targets).
+  const line=$('tasks-empty').cloneNode(true);
+  function need(){const el=$('tasks-empty');if(!el.querySelector('[data-int]'))el.replaceChildren(...line.cloneNode(true).childNodes);}
   $('tasks-reload').onclick=load;
   $('taskscfg-check').onclick=status;
   $('taskscfg-copy').onclick=()=>{const t=$('taskscfg-snippet');t.focus();t.select();try{document.execCommand('copy');$('taskscfg-state').textContent='Copied. Paste it into your Claude settings.';}catch{$('taskscfg-state').textContent='Select the text and copy it.';}};
   AppNav.onShow('settings',status);
-  window.addEventListener('agentview:navigate',e=>{if(e.detail==='flow')start();else stop();});
+  // Tasks refresh on Flow's shared tick (flow.js: every 5 s while Flow is shown and the window is visible); workflow runs, which
+  // Claude Code writes when a run ends, are read when Flow is opened and on either Reload (the page head's or the Tasks card's).
+  AppFlowTick.add(loadTasks);AppNav.onShow('flow',loadRuns);$('flow-reload').addEventListener('click',loadRuns);
 })();

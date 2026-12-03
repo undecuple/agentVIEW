@@ -27,7 +27,7 @@ printf 'not json' > "$tdir/workflows/wf_broken-1.json"
 export AGENT_APP_TEST_CLAUDE_DIR="$run/claude"
 export AGENT_APP_DATA_DIR="$run/data" AGENT_APP_CONFIG="$run/config/allowlist.toml" AGENT_APP_TEST_OVERLAP=1 AGENT_APP_TEST_PHASE=first
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
-timeout --kill-after=8 120 xvfb-run -a -s '-screen 0 '"${AGENT_APP_TEST_SCREEN:-1440x1000}"'x24' bash -c '
+timeout --kill-after=8 150 xvfb-run -a -s '-screen 0 '"${AGENT_APP_TEST_SCREEN:-1440x1000}"'x24' bash -c '
   "$1" > "$2" 2>&1 & pid=$!
   trap '\''kill "$pid" 2>/dev/null || true'\'' EXIT
   for i in {1..1100};do

@@ -81,6 +81,11 @@
           $('wait-on').checked=false;$('wait-on').dispatchEvent(new Event('change'));await until(()=>$('wait-state').textContent==='Off.','wait alert switched off');
           const off=await invoke('wait_alert');assert(off.chosen===false&&!off.enabled&&off.minutes===12,'wait alert off keeps the minutes');
         }
+        { // blocked-card alert: off by default, its switch on Notifications sets and clears the opt-in flag
+          assert(vis('board-alert-box')&&!(await invoke('kanban_alert'))&&!$('board-alert').checked,'blocked-card alert is off by default and shown on Notifications');
+          $('board-alert').checked=true;$('board-alert').dispatchEvent(new Event('change'));await until(async()=>(await invoke('kanban_alert'))===true&&$('board-alert-state').textContent==='On.','blocked-card alert switched on');
+          $('board-alert').checked=false;$('board-alert').dispatchEvent(new Event('change'));await until(async()=>(await invoke('kanban_alert'))===false&&$('board-alert-state').textContent==='Off.','blocked-card alert switched off');
+        }
         { // Settings › Machine: empty by default, shape-checked, symlinks refused, shown on the Board, never in a bundle
           window.AppSettingsTabs.select('machine');assert(vis('machine-box')&&!vis('wait-box')&&!vis('hook-box')&&!vis('bundle-box'),'the Machine card shows on its own tab');
           const s0=(await snapshot()).settings;assert(s0.machine_disks.length===0&&s0.machine_lock_dir===''&&$('machine-disks').value===''&&$('machine-locks').value==='','nothing is watched by default');

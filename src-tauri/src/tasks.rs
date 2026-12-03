@@ -216,8 +216,9 @@ pub fn open_transcript(root: &Path, tp: &str) -> Result<std::fs::File, &'static 
 }
 
 /// Reads at most TRANSCRIPT_CAP bytes (the end of a bigger file, from a line boundary) and returns its usage lines.
-fn read_transcript(root: &Path, tp: &str) -> Result<Loaded, &'static str> {
-    let mut f = open_transcript(root, tp)?;
+fn read_transcript(root: &Path, tp: &str) -> Result<Loaded, &'static str> { read_from(open_transcript(root, tp)?) }
+
+fn read_from(mut f: std::fs::File) -> Result<Loaded, &'static str> {
     let len = f.metadata().map_err(|_| "the transcript file could not be read")?.len();
     let tail_only = len > TRANSCRIPT_CAP;
     let from = len.saturating_sub(TRANSCRIPT_CAP).saturating_sub(if tail_only { 1 } else { 0 });
@@ -242,6 +243,17 @@ pub(crate) fn load_cached(root: &Path, tp: &str) -> Result<std::sync::Arc<Loaded
     let key: CacheKey = (PathBuf::from(tp), m.len(), m.modified().ok());
     if let Ok(c) = CACHE.lock() { if let Some((_, l)) = c.iter().find(|(k, _)| *k == key) { return Ok(l.clone()); } }
     let l = std::sync::Arc::new(read_transcript(root, tp)?);
+    if let Ok(mut c) = CACHE.lock() { if c.len() >= CACHE_ENTRIES { c.remove(0); } c.push((key, l.clone())); }
+    Ok(l)
+}
+
+/// Like `load_cached` for a transcript the caller already opened safely (the subagents reader opens it below its pinned folder);
+/// `key` is only the cache key.
+pub(crate) fn load_cached_file(key: &Path, f: std::fs::File) -> Result<std::sync::Arc<Loaded>, &'static str> {
+    let m = f.metadata().map_err(|_| "the transcript file could not be read")?;
+    let key: CacheKey = (key.to_path_buf(), m.len(), m.modified().ok());
+    if let Ok(c) = CACHE.lock() { if let Some((_, l)) = c.iter().find(|(k, _)| *k == key) { return Ok(l.clone()); } }
+    let l = std::sync::Arc::new(read_from(f)?);
     if let Ok(mut c) = CACHE.lock() { if c.len() >= CACHE_ENTRIES { c.remove(0); } c.push((key, l.clone())); }
     Ok(l)
 }
