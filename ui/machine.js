@@ -3,7 +3,7 @@
 // `machine_status` when the Board is shown and after each Board state read (`AppStates.subscribe`; that 5 s schedule in
 // states.js runs only while the Board or Sessions is shown and the window is visible), only while the Board is shown and
 // the window is visible, and at most once per 5 s (every refresh, a save's included, goes through one gate): plan usage as Claude Code last reported it (never estimated; "n/a" when a
-// window is missing, "unknown" when the reading is older than 30 min), load against the CPU count, memory in use, free
+// window is missing, "unknown" when the reading is older than 30 min, and the Usage page's "high"/"near limit" word), load against the CPU count, memory in use, free
 // space on the folders chosen in Settings › Machine and the number of entries in the lock folder (names on hover only).
 // Only a load above the CPU count or a nearly full folder gets a colour, the error one, always with a word next to it.
 // Lock entry names come only for a folder this account owns and others cannot write to, already filtered by the deny
@@ -31,7 +31,11 @@
       const five=l&&l.five?` 5-hour window ${Math.round(l.five.pct)}%, resets ${when(l.five.resets_at)}.`:'';
       if(!w)out.push(['plan','7d n/a','Plan usage, 7-day window: no reading in the status line file (Settings › Notifications › Plan limits).'+five]);
       else if(old>STALE_S||w.resets_at<=now)out.push(['plan','7d unknown',`Plan usage, 7-day window: the last reading is ${age(old)} old${w.resets_at<=now?' and its reset time has passed':''}, so it is not shown. Claude Code sends a new one with its next reply.`+five]);
-      else out.push(['plan',`7d ${Math.round(w.pct)}% · reset ${when(w.resets_at)} · ${age(old)} old`,`Plan usage as Claude Code last reported it (${age(old)} ago), 7-day window ${w.pct.toFixed(1)}%.`+five]);
+      else{
+        // The word ("high" above 85 %, "near limit" above 90 %) is the Usage page's pool verdict (window.AppPool in usage.js), so both say the same.
+        const c=window.AppPool?AppPool.classify(w,old,now):null,word=c&&c.word?` ${c.word}`:'';
+        out.push(['plan',`7d ${Math.round(w.pct)}%${word} · reset ${when(w.resets_at)} · ${age(old)} old`,`Plan usage as Claude Code last reported it (${age(old)} ago), 7-day window ${w.pct.toFixed(1)}%${word?`, ${word.trim()}`:''}; the Usage page draws it as a bar.`+five]);
+      }
     }
     if(m.load){const {one,five,fifteen,cpus}=m.load,hot=one>cpus;
       out.push(['load',`load ${one.toFixed(1)}/${cpus}${hot?' high':''}`,`Load average over 1, 5 and 15 minutes: ${one.toFixed(2)}, ${five.toFixed(2)}, ${fifteen.toFixed(2)} on ${cpus} CPUs${hot?'; above the CPU count':''}.`,hot]);}

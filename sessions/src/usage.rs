@@ -51,6 +51,12 @@ pub struct UsageSession {
     pub daily: Vec<UsageDay>,
     /// True for Claude Code: its log is the only source, and it can record less output than was used, so output and total are "at least".
     pub output_lower_bound: bool,
+    /// Tokens in the context at the last reply that was measured: the input (with cache reads and writes) of the latest
+    /// Claude message, or Codex's `last_token_usage.input_tokens`. None when that reading has no such figure.
+    pub context_tokens: Option<u64>,
+    /// Earlier conversations this session followed whose readings are kept: their counts are in `totals` and `daily`,
+    /// but the status, times and context are the current conversation's only.
+    pub earlier_conversations: u32,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct UsageSnapshot { pub sessions: Vec<UsageSession> }
@@ -83,8 +89,15 @@ pub(super) fn initialize(tx:&rusqlite::Transaction<'_>)->Result<()> {
     sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS usage_sources(app_session_id TEXT PRIMARY KEY,path TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS usage_readings(app_session_id TEXT PRIMARY KEY,source TEXT NOT NULL,status TEXT NOT NULL,
         checked TEXT,measured TEXT,totals TEXT NOT NULL,daily TEXT NOT NULL,device INTEGER,inode INTEGER,bytes INTEGER);
-        PRAGMA user_version=3;"))
+        PRAGMA user_version=3;"))?;
+    // Readings of conversations the session no longer follows, one per (session, conversation). Additive: an older app
+    // version ignores it, so no schema version change is needed.
+    sql(tx.execute_batch(HISTORY))
 }
+const HISTORY:&str="CREATE TABLE IF NOT EXISTS usage_history(app_session_id TEXT NOT NULL,native_session_id TEXT NOT NULL,source TEXT NOT NULL,
+    status TEXT NOT NULL,checked TEXT,measured TEXT,totals TEXT NOT NULL,daily TEXT NOT NULL,device INTEGER,inode INTEGER,bytes INTEGER,
+    PRIMARY KEY(app_session_id,native_session_id));";
+const COLUMNS:&str="source,status,checked,measured,totals,daily,device,inode,bytes";
 pub(super) fn bind_codex(tx:&rusqlite::Transaction<'_>,id:&str,path:&str)->Result<()> {
     sql(tx.execute("INSERT INTO usage_sources VALUES (?1,?2) ON CONFLICT(app_session_id) DO UPDATE SET path=excluded.path",params![id,path]))?;Ok(())
 }
@@ -95,26 +108,82 @@ impl SessionManager {
         for session in roster {
             let mut item=UsageSession{app_session_id:session.id.clone(),provider:session.provider,native_session_id:session.provider_session_id,
                 label:session.label,source:source(session.provider).into(),status:"unavailable".into(),last_checked_at:None,last_measured_at:None,
-                totals:UsageTotals::default(),daily:Vec::new(),output_lower_bound:session.provider==Provider::Claude};
+                totals:UsageTotals::default(),daily:Vec::new(),output_lower_bound:session.provider==Provider::Claude,context_tokens:None,earlier_conversations:0};
             let saved:Option<(String,String,Option<String>,Option<String>,String,String)>=sql(self.connection.query_row(
                 "SELECT source,status,checked,measured,totals,daily FROM usage_readings WHERE app_session_id=?1",[&session.id],
                 |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional())?;
-            if let Some((source,status,checked,measured,totals,daily))=saved {
-                item.source=source;item.status=status;item.last_checked_at=checked;item.last_measured_at=measured;
-                item.totals=serde_json::from_str(&totals).map_err(|_|"Stored usage totals are invalid")?;
-                item.daily=serde_json::from_str(&daily).map_err(|_|"Stored daily usage is invalid")?;
+            type Row=(String,String,Option<String>,Option<String>,String,String);
+            let mut past:Vec<(Option<String>,Row)>=Vec::new();
+            {
+                let mut st=sql(self.connection.prepare("SELECT native_session_id,source,status,checked,measured,totals,daily FROM usage_history WHERE app_session_id=?1"))?;
+                let rows=sql(st.query_map([&session.id],|r|Ok((Some(r.get::<_,String>(0)?),(r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))))?;
+                for row in rows{past.push(sql(row)?);}
             }
+            // A reading belongs to the conversation it measured. After a follow (before the next refresh moves it) the saved
+            // reading is an earlier conversation's: counted below, but its status, times and context are not shown. A kept
+            // reading of the conversation now followed (after an undo) is the current one.
+            let mut current=None;
+            if let Some(row)=saved {
+                if same_conversation(&row.4,item.native_session_id.as_deref()){current=Some(row);}
+                else{past.push((None,row));}
+            }
+            if current.is_none(){
+                if let Some(i)=past.iter().position(|(native,_)|native.is_some()&&native.as_deref()==item.native_session_id.as_deref()){current=Some(past.remove(i).1);}
+                else if !past.is_empty(){item.status="conversation_changed".into();}
+            }
+            // The current conversation's own reading is never also counted as an earlier one.
+            past.retain(|(native,_)|native.is_none()||native.as_deref()!=item.native_session_id.as_deref());
+            let mut parts=Vec::new();let mut days:Vec<UsageDay>=Vec::new();
+            if let Some((source,status,checked,measured,totals,daily))=current {
+                item.source=source;item.status=status;item.last_checked_at=checked;item.last_measured_at=measured;
+                parts.push(serde_json::from_str(&totals).map_err(|_|"Stored usage totals are invalid")?);
+                item.context_tokens=stored_context(&totals);
+                days.extend(serde_json::from_str::<Vec<UsageDay>>(&daily).map_err(|_|"Stored daily usage is invalid")?);
+            }
+            for(_,(_,_,_,_,totals,daily)) in past {
+                let totals:UsageTotals=serde_json::from_str(&totals).map_err(|_|"Stored usage totals are invalid")?;
+                if !totals.any(){continue;}
+                item.earlier_conversations+=1;parts.push(totals);
+                days.extend(serde_json::from_str::<Vec<UsageDay>>(&daily).map_err(|_|"Stored daily usage is invalid")?);
+            }
+            item.totals=merge(parts.iter());
+            let mut by_day:BTreeMap<String,Vec<UsageTotals>>=BTreeMap::new();
+            for day in days{by_day.entry(day.date).or_default().push(day.totals);}
+            item.daily=by_day.into_iter().map(|(date,list)|UsageDay{date,totals:merge(list.iter())}).collect();
             sessions.push(item);
         }Ok(UsageSnapshot{sessions})
+    }
+    /// After a follow or its undo: the saved reading of the conversation the session left moves to the history (keyed by
+    /// that conversation), and a kept reading of the conversation it now follows comes back with its file identity. Nothing is
+    /// deleted, so the earlier conversation's counts stay in the daily and provider totals.
+    fn switch_reading(&mut self,id:&str,left:&str,now:Option<&str>)->Result<()>{
+        let tx=sql(self.connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        sql(tx.execute(&format!("INSERT INTO usage_history(app_session_id,native_session_id,{COLUMNS}) SELECT app_session_id,?2,{COLUMNS}
+            FROM usage_readings WHERE app_session_id=?1 ON CONFLICT(app_session_id,native_session_id) DO UPDATE SET source=excluded.source,
+            status=excluded.status,checked=excluded.checked,measured=excluded.measured,totals=excluded.totals,daily=excluded.daily,
+            device=excluded.device,inode=excluded.inode,bytes=excluded.bytes"),params![id,left]))?;
+        sql(tx.execute("DELETE FROM usage_readings WHERE app_session_id=?1",[id]))?;
+        if let Some(now)=now {
+            sql(tx.execute(&format!("INSERT INTO usage_readings(app_session_id,{COLUMNS}) SELECT app_session_id,{COLUMNS} FROM usage_history
+                WHERE app_session_id=?1 AND native_session_id=?2"),params![id,now]))?;
+            sql(tx.execute("DELETE FROM usage_history WHERE app_session_id=?1 AND native_session_id=?2",params![id,now]))?;
+        }
+        sql(tx.commit())
     }
     /// Explicit refresh: exact app-owned identities only, bounded bytes/records,
     /// cancellation checked between chunks. No provider process or prompt replay.
     pub fn refresh_usage(&mut self,roots:&UsageRoots)->Result<UsageSnapshot>{
         let roster=self.list()?;let mut budget=REFRESH_BYTES;let checked=now();
         for session in roster {
-            let prior:Option<(Option<u64>,Option<u64>,Option<u64>,String)>=sql(self.connection.query_row(
+            let read=|c:&rusqlite::Connection|->Result<Option<(Option<u64>,Option<u64>,Option<u64>,String)>>{sql(c.query_row(
                 "SELECT device,inode,bytes,totals FROM usage_readings WHERE app_session_id=?1",[&session.id],
-                |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional())?;
+                |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional())};
+            let mut prior=read(&self.connection)?;
+            // The saved conversation changed (a follow or its undo): the old reading, its file identity and its context belong to
+            // the other conversation, so it moves to the history (still counted) and the current one is read on its own.
+            if let Some(left)=prior.as_ref().and_then(|(_,_,_,totals)|conversation(totals)).filter(|left|session.provider_session_id.as_deref()!=Some(left.as_str())) {
+                self.switch_reading(&session.id,&left,session.provider_session_id.as_deref())?;prior=read(&self.connection)?;
+            }
             let result:Result<(Parsed,fs::Metadata)>=(||{
                 if self.cancel.load(Ordering::Acquire){return Err("cancelled".into());}
                 if budget==0{return Err("budget_exceeded".into());}
@@ -141,18 +210,22 @@ impl SessionManager {
             })();
             match result {
                 Ok((parsed,meta)) if parsed.totals.any()=>{
-                    let totals=serde_json::to_string(&parsed.totals).map_err(|_|"Cannot encode numeric usage")?;
+                    let totals=encode_totals(&parsed.totals,parsed.context,session.provider_session_id.as_deref())?;
                     let daily=serde_json::to_string(&parsed.daily).map_err(|_|"Cannot encode numeric usage")?;
                     sql(self.connection.execute("INSERT INTO usage_readings VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                         ON CONFLICT(app_session_id) DO UPDATE SET source=excluded.source,status=excluded.status,checked=excluded.checked,
                         measured=excluded.measured,totals=excluded.totals,daily=excluded.daily,device=excluded.device,inode=excluded.inode,bytes=excluded.bytes",
                         params![session.id,source(session.provider),if parsed.partial{"partial"}else{"ok"},checked,parsed.measured,totals,daily,meta.dev(),meta.ino(),meta.len()]))?;
+                    // A kept reading of this same conversation is now superseded by this one, so it is never counted twice.
+                    if let Some(native)=&session.provider_session_id{sql(self.connection.execute("DELETE FROM usage_history WHERE app_session_id=?1 AND native_session_id=?2",params![session.id,native]))?;}
                 },
                 other=>{
                     let status=match other{Ok(_)=>"no_usage".to_string(),Err(status)=>status};
-                    sql(self.connection.execute("INSERT INTO usage_readings(app_session_id,source,status,checked,totals,daily) VALUES (?1,?2,?3,?4,'{}','[]')
+                    // A first row names its conversation too, so a later follow moves it rather than taking it for the new one.
+                    let empty=encode_totals(&UsageTotals::default(),None,session.provider_session_id.as_deref())?;
+                    sql(self.connection.execute("INSERT INTO usage_readings(app_session_id,source,status,checked,totals,daily) VALUES (?1,?2,?3,?4,?5,'[]')
                         ON CONFLICT(app_session_id) DO UPDATE SET status=excluded.status,checked=excluded.checked",
-                        params![session.id,source(session.provider),status,checked]))?;
+                        params![session.id,source(session.provider),status,checked,empty]))?;
                 }
             }
         }self.usage_snapshot()
@@ -164,9 +237,41 @@ impl SessionManager {
         crate::activity::locate(session,roots,codex_path.as_deref(),true).map_err(String::from)
     }
 }
+// The context figure rides in the stored totals JSON as one extra key, so the table keeps its shape and an older app
+// version (which ignores unknown keys) can still read and write the same rows.
+// The native conversation ID the reading measured rides the same way, so a reading is keyed by its conversation.
+const CONTEXT_KEY:&str="context_tokens";
+const NATIVE_KEY:&str="native_session_id";
+fn encode_totals(totals:&UsageTotals,context:Option<u64>,native:Option<&str>)->Result<String>{
+    let mut v=serde_json::to_value(totals).map_err(|_|"Cannot encode numeric usage")?;
+    if let(Some(n),Some(map))=(context,v.as_object_mut()){map.insert(CONTEXT_KEY.into(),n.into());}
+    if let(Some(n),Some(map))=(native,v.as_object_mut()){map.insert(NATIVE_KEY.into(),n.into());}
+    serde_json::to_string(&v).map_err(|_|"Cannot encode numeric usage".into())
+}
+fn stored_context(totals:&str)->Option<u64>{
+    serde_json::from_str::<Value>(totals).ok()?.get(CONTEXT_KEY)?.as_u64().filter(|n|*n<=SAFE)
+}
+/// False only when the reading names a different conversation than the session now saves. A row without the key (an
+/// older version, or no successful read yet) has nothing to compare and keeps its file-identity checks.
+fn same_conversation(totals:&str,native:Option<&str>)->bool{
+    conversation(totals).is_none_or(|saved|native==Some(saved.as_str()))
+}
+fn conversation(totals:&str)->Option<String>{
+    serde_json::from_str::<Value>(totals).ok()?.get(NATIVE_KEY)?.as_str().map(String::from)
+}
+/// Several readings of one session added up. A reading with no figure at all adds nothing; otherwise a field is known only if every
+/// reading that counts has it (an unknown is never taken as zero), and a sum above the safe range is unknown.
+fn merge<'a>(parts:impl Iterator<Item=&'a UsageTotals>)->UsageTotals{
+    let mut out:Option<[Option<u64>;5]>=None;
+    for part in parts.filter(|p|p.any()){
+        let v=part.values();
+        out=Some(match out{None=>v,Some(o)=>{let mut n=[None;5];for i in 0..5{n[i]=add(o[i],v[i]).ok().flatten();}n}});
+    }
+    out.map(UsageTotals::from).unwrap_or_default()
+}
 fn source(provider:Provider)->&'static str{match provider{Provider::Claude=>"claude_jsonl_v1",Provider::Codex=>"codex_rollout_v1"}}
 
-struct Parsed {totals:UsageTotals,daily:Vec<UsageDay>,measured:Option<String>,partial:bool}
+struct Parsed {totals:UsageTotals,daily:Vec<UsageDay>,measured:Option<String>,partial:bool,context:Option<u64>}
 fn parse_file(file:&mut File,length:u64,session:&SessionInfo,cancel:&AtomicBool,budget:&mut u64)->Result<Parsed>{
     let mut parser=Parser::new(session);let mut pending=Vec::new();let mut remaining=length;let mut records=0;
     while remaining>0 {
@@ -186,9 +291,9 @@ fn parse_file(file:&mut File,length:u64,session:&SessionInfo,cancel:&AtomicBool,
     parser.finish(!pending.is_empty())
 }
 struct Parser<'a>{session:&'a SessionInfo,messages:BTreeMap<String,(String,String,UsageTotals)>,outputs:BTreeMap<String,u64>,
-    previous:Option<UsageTotals>,seen:HashSet<(String,[Option<u64>;5])>,daily:BTreeMap<String,UsageTotals>,measured:Option<String>,identity:bool}
+    previous:Option<UsageTotals>,seen:HashSet<(String,[Option<u64>;5])>,daily:BTreeMap<String,UsageTotals>,measured:Option<String>,identity:bool,context:Option<u64>}
 impl<'a> Parser<'a>{
-    fn new(session:&'a SessionInfo)->Self{Self{session,messages:BTreeMap::new(),outputs:BTreeMap::new(),previous:None,seen:HashSet::new(),daily:BTreeMap::new(),measured:None,identity:false}}
+    fn new(session:&'a SessionInfo)->Self{Self{session,messages:BTreeMap::new(),outputs:BTreeMap::new(),previous:None,seen:HashSet::new(),daily:BTreeMap::new(),measured:None,identity:false,context:None}}
     fn record(&mut self,v:&Value)->Result<()>{
         let native=self.session.provider_session_id.as_deref().ok_or("not_started")?;
         match self.session.provider{
@@ -239,6 +344,8 @@ impl<'a> Parser<'a>{
                 if delta.values().iter().any(|n|n.is_some_and(|n|n>0))||self.previous.is_none(){
                     let sum=if let Some(old)=self.daily.get(&day){old.sum(&delta)?}else{delta};self.daily.insert(day,sum);
                 }
+                // The last turn's input is what the context held then; an absent or odd figure leaves it unknown.
+                self.context=v.pointer("/payload/info/last_token_usage/input_tokens").and_then(Value::as_u64).filter(|n|*n<=SAFE);
                 self.previous=Some(totals);self.measured=Some(time);
             }
         }Ok(())
@@ -247,6 +354,9 @@ impl<'a> Parser<'a>{
         let totals=if self.session.provider==Provider::Claude{
             let mut total:Option<UsageTotals>=None;
             let outputs=std::mem::take(&mut self.outputs);
+            // The context is the input of the newest message (its chosen coherent tuple), never a sum.
+            let mut newest:Option<&String>=None;
+            for(_,time,counts) in self.messages.values(){if newest.is_none_or(|t|time>t){newest=Some(time);self.context=counts.input_tokens;}}
             for(id, (day,time,mut counts))in self.messages{
                 if let Some(o)=outputs.get(&id){counts.output_tokens=Some(*o);counts.total_tokens=add(counts.input_tokens,Some(*o))?;}
                 if self.daily.len()>=4096&&!self.daily.contains_key(&day){return Err("too_large".into());}
@@ -257,6 +367,6 @@ impl<'a> Parser<'a>{
         }else{self.previous.unwrap_or_default()};
         let partial=partial||totals.input_tokens.is_none()||totals.output_tokens.is_none()
             ||totals.cached_input_tokens.is_none()||totals.total_tokens.is_none();
-        Ok(Parsed{totals,daily:self.daily.into_iter().map(|(date,totals)|UsageDay{date,totals}).collect(),measured:self.measured,partial})
+        Ok(Parsed{totals,daily:self.daily.into_iter().map(|(date,totals)|UsageDay{date,totals}).collect(),measured:self.measured,partial,context:self.context})
     }
 }

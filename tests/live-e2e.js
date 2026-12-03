@@ -175,14 +175,37 @@
     await until(()=>$('usage-notice').textContent.includes('Showing saved'),'saved usage view');
     const saved=await invoke('usage_snapshot');
     if(TEST_PHASE==='first')assert(saved.sessions.every(s=>s.totals.input_tokens==null),'opening usage does not ingest sources');
-    else assert(saved.sessions.find(s=>s.provider==='codex').totals.total_tokens===195,'numeric usage survives process restart');
+    else assert(saved.sessions.find(s=>s.provider==='codex').totals.total_tokens===195&&saved.sessions.find(s=>s.provider==='claude').context_tokens===55,'numeric usage and the context figure survive process restart');
+    // The plan pool: the reading seeded by test-live.sh (7-day 87 %, 5-hour 40 %).
+    await until(()=>$('usage-pool').querySelector('.pool-row[data-window=seven]'),'the pool bar is drawn from the status line reading');
+    {const seven=$('usage-pool').querySelector('.pool-row[data-window=seven]'),five=$('usage-pool').querySelector('.pool-row[data-window=five]');
+     assert(seven.dataset.level==='high'&&/^87% high · resets .+ · \d+[sm] old$/.test(seven.querySelector('.pool-text').textContent),'7-day above 85 % reads "high" with its reset and the reading\'s age: '+seven.textContent);
+     assert(seven.querySelectorAll('.pool-tick').length===2&&[...seven.querySelectorAll('.pool-tick')].map(t=>t.style.left).join()==='85%,90%','the pool bar carries marks at 85 and 90 %');
+     assert(seven.querySelector('.pool-track').getAttribute('aria-valuenow')==='87'&&seven.querySelector('.pool-fill').style.width==='87%','the fill is the reported figure, not an estimate');
+     assert(five&&five.dataset.level==='ok'&&five.querySelector('.pool-text').textContent.startsWith('40% · resets'),'the 5-hour window is shown when present, quiet below 85 %');
+     const css=getComputedStyle(document.documentElement),rgb=v=>{const d=document.createElement('i');d.style.color=v;document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c;};
+     {const fill=getComputedStyle(seven.querySelector('.pool-fill')).backgroundColor,loud=['--yellow','--orange','--red'].map(v=>rgb(css.getPropertyValue(v).trim()));
+      assert(fill===rgb(css.getPropertyValue('--text').trim())&&!loud.includes(fill)&&!loud.includes(getComputedStyle(seven.querySelector('.pool-text')).color),'high fills in the text colour next to its word, never the needs-you or warning colour: '+fill);}
+     const P=window.AppPool,now=Math.floor(Date.now()/1000),w=pct=>({pct,resets_at:now+3600});
+     assert(P.classify(w(85),60,now).level==='ok'&&P.classify(w(85.5),60,now).level==='high'&&P.classify(w(90),60,now).level==='high'&&P.classify(w(90.5),60,now).word==='near limit','85 and 90 are the marks: above them, high and near limit');
+     assert(P.classify(w(50),1801,now).level==='unknown'&&P.classify({pct:50,resets_at:now-1},60,now).level==='unknown'&&P.classify(null,60,now).word==='n/a','older than 30 min or past its reset reads unknown; no window reads n/a');
+     const line=document.querySelector('#usage .usage-line'),text=line.querySelector('.usage-line-text'),q=$('usage-help').getBoundingClientRect();
+     assert(line.textContent==='Plan pool, session context and tokens, read from local files.?'&&$('usage').querySelectorAll('.page-head p.muted').length===1&&line.getBoundingClientRect().height<=24,'the page explains itself in one line plus a ?');
+     assert(text.scrollWidth<=text.clientWidth+1&&q.width>0&&q.right<=line.getBoundingClientRect().right+1,'the one line is not cut and the ? stays in view');
+     assert($('usage-help').getAttribute('aria-label')==='About this page. '+$('usage-help').title.replace(/\n/g,' '),'a screen reader reads the whole ? text, not only its name');}
     $('usage-refresh').click();
     await until(()=>$('usage-notice').textContent.includes('Local check complete'),'explicit local usage refresh');
     const first=await invoke('usage_snapshot'),c=first.sessions.find(s=>s.provider==='claude'),x=first.sessions.find(s=>s.provider==='codex');
     assert(c.totals.input_tokens===96&&c.totals.cached_input_tokens===55&&c.totals.cache_creation_input_tokens===9,'Claude input includes both cache categories and deduplicates revisions');
     assert(c.totals.output_tokens==null&&c.totals.total_tokens==null,'unsupported Claude output and total stay unavailable');
     const claudeRow=$('usage-agents').querySelector(`[data-session="${c.app_session_id}"]`);
-    assert([...claudeRow.cells].slice(1).map(cell=>cell.textContent).join('|')==='96|Unavailable|55|9|Unavailable','Claude partial measurements render without invented output or total');
+    assert([...claudeRow.cells].slice(2).map(cell=>cell.textContent).join('|')==='96|Unavailable|55|9|Unavailable','Claude partial measurements render without invented output or total');
+    assert(c.context_tokens===55&&claudeRow.cells[1].dataset.value==='55'&&claudeRow.cells[1].textContent==='55'&&claudeRow.cells[1].dataset.high==='false'&&claudeRow.cells[1].querySelector('.ctx-track'),'the context bar shows the newest reply\'s input, not a sum');
+    assert(x.context_tokens==null&&$('usage-agents').querySelector(`[data-session="${x.app_session_id}"]`).cells[1].textContent==='n/a','no context figure reads n/a');
+    assert(!/Coordinator|App [0-9a-f-]{8}/.test($('usage-agents').textContent)&&!$('usage').querySelector('thead').textContent.includes('Coordinator'),'no Coordinator or App id labels');
+    {const when=claudeRow.querySelector('[data-when=checked]');assert(/^checked \d+[smhd] ago$/.test(when.textContent)&&when.title===new Date(c.last_checked_at).toLocaleString()&&when.dataset.at===c.last_checked_at,'times are relative, with the absolute time in the tooltip');
+     const meta=claudeRow.querySelector('.usage-meta'),lh=parseFloat(getComputedStyle(meta).lineHeight)||16;
+     assert(meta.getBoundingClientRect().height<lh*1.5&&meta.title===meta.textContent,'the session meta is one line, the full text in its tooltip: '+meta.getBoundingClientRect().height);}
     const claudeCard=$('usage-providers').querySelector('[data-provider=claude]');
     assert([...claudeCard.querySelectorAll('dd')].map(cell=>cell.firstChild.textContent).join('|')==='96|Unavailable|55|9','provider card shows supported counters even when total is unknown');
     assert(x.totals.input_tokens===160&&x.totals.cached_input_tokens===60&&x.totals.output_tokens===35&&x.totals.total_tokens===195,'Codex cumulative usage is not summed or counted twice');
@@ -197,7 +220,7 @@
       const missing=(await invoke('usage_snapshot')).sessions.find(s=>s.provider==='codex');
       assert(missing.status==='missing'&&missing.totals.total_tokens===195&&missing.last_measured_at===x.last_measured_at,'missing source retains historical numbers without a fresh measurement');
       const missingRow=$('usage-agents').querySelector(`[data-session="${x.app_session_id}"]`);
-      assert(missingRow.textContent.includes('Its log file was not found (it may not have had a reply yet); saved values kept')&&missingRow.cells[5].textContent==='195'&&missingRow.textContent.includes(x.last_measured_at),'missing source renders retained values and measurement time honestly');
+      assert(missingRow.textContent.includes('Its log file was not found (it may not have had a reply yet); saved values kept')&&missingRow.cells[6].textContent==='195'&&missingRow.querySelector('[data-when=measured]').dataset.at===x.last_measured_at,'missing source renders retained values and measurement time honestly');
       await invoke('live_write',{id:live.id,generation:live.generation,data:'/fixture-usage-restore\r'});
       await until(async()=>(await output(live)).includes('USAGE RESTORED'),'fixture source restored');
       $('usage-refresh').click();await until(()=>$('usage-notice').textContent.includes('Local check complete'),'restored source UI refresh');
@@ -209,12 +232,18 @@
     assert($('usage-days').rows.length===1&&$('usage-days').rows[0].cells[5].dataset.value==='75','daily table renders the selected cumulative difference');
     $('usage-provider').value='';$('usage-provider').dispatchEvent(new Event('change'));
     $('usage-period').value='all';$('usage-period').dispatchEvent(new Event('change'));
-    assert($('usage').textContent.includes('Subscription usage: Unavailable')&&!$('usage').textContent.includes('SYNTHETIC_CONTENT_MUST_NOT_PERSIST'),'usage does not expose content or infer subscription limits');
+    assert($('usage-help').title.includes('never estimated')&&$('usage-help').title.includes('no credential or billing request')&&!$('usage').textContent.includes('SYNTHETIC_CONTENT_MUST_NOT_PERSIST'),'usage does not expose content or estimate plan limits');
     assert(document.documentElement.scrollWidth<=window.innerWidth+1,'usage tables scroll locally without widening the page');
     document.querySelector('.demo-pill').textContent='SYNTHETIC USAGE FIXTURES';document.scrollingElement.scrollTop=0;
     report('capture','usage');await new Promise(r=>setTimeout(r,1400));
     $('usage-days').closest('.usage-scroll').scrollIntoView({block:'center'});
     report('capture','usage-daily');await new Promise(r=>setTimeout(r,1400));
+    if(TEST_PHASE==='first'){const before=(await invoke('app_settings_snapshot')).settings.theme;document.scrollingElement.scrollTop=0;
+      for(const theme of ['papercolor-dark','papercolor-light']){
+        const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme},p.revision);await until(()=>document.documentElement.dataset.theme===theme,`theme ${theme} applied`);
+        assert(document.documentElement.scrollWidth<=window.innerWidth+1,`Usage in ${theme}: the page is not widened`);
+        report('capture',`usage-${theme}`);await new Promise(r=>setTimeout(r,900));}
+      const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,theme:before},p.revision);}
     $('show-live').click();
   }
   // Board (home): fixture sessions, waiting first, the n key, and Ctrl+Shift+J left to the CLI inside a terminal.
@@ -225,8 +254,40 @@
     const cur=(await snapshot()).find(s=>s.id===c.id);
     await invoke('live_write',{id:cur.id,generation:cur.generation,data:'/fixture-ask\r'});
     await until(async()=>(await invoke('live_states')).find(s=>s.id===c.id)?.state==='needs_you','a permission menu on screen reads as NEEDS YOU');
+    // The Board reuses the usage reading. Its automatic refresh follows Settings › Token usage (none with Manual only), never
+    // more often than once every 5 min counted from the last saved check, and its timer is never faster than a minute.
+    const nativeInvoke=AppIPC.invoke,nativeInterval=window.setInterval,nativeNow=Date.now,nativeFocus=document.hasFocus;let refreshes=0;const delays=[];
+    AppIPC.invoke=(command,args)=>{if(command==='usage_refresh')refreshes++;return nativeInvoke(command,args);};
+    window.setInterval=(fn,delay,...rest)=>{delays.push(delay);return nativeInterval.call(window,fn,delay,...rest);};
+    document.hasFocus=()=>true;
+    const refreshSetting=(await invoke('app_settings_snapshot')).settings.usage_refresh_seconds;
+    const setRefresh=async seconds=>{const p=await invoke('app_settings_snapshot');await AppPrefs.save({...p.settings,usage_refresh_seconds:seconds},p.revision);await until(()=>AppPrefs.current?.usage_refresh_seconds===seconds,`refresh setting ${seconds}`);};
+    const reshow=async()=>{AppNav.navigate('notes');AppNav.navigate('board');await new Promise(r=>setTimeout(r,800));};
+    await setRefresh(300);
     AppNav.navigate('board');
     await until(()=>row(c)&&row(x)&&row(c).dataset.state==='needs_you','the Board renders both fixture sessions');
+    window.setInterval=nativeInterval;
+    await until(()=>$('home-table').dataset.ctx==='on'&&row(c).children[4].textContent==='55','the Board shows the context column once a session has a figure');
+    assert(row(x).children[4].textContent==='n/a'&&row(c).children[4].title.includes('55 tokens'),'a session without a figure reads n/a; the tooltip carries the exact count');
+    // The Board's plan figure is the machine line's 7-day part, from the same reading, with the Usage page's word; no second pool on the Board.
+    await until(()=>/(^| )7d 87% high · reset /.test($('machine-line').textContent),'the machine line gives the same plan verdict as the Usage page: '+$('machine-line').textContent);
+    assert(!$('home').querySelector('.pool-row,.usage-pool'),'the Board draws no second plan pool');
+    await reshow();
+    assert(refreshes===0&&delays.length&&delays.every(d=>d>=60000),`no Board refresh within 5 min of the Usage page's (${refreshes} refreshes, timers ${delays.join(',')})`);
+    try{
+      // Ten minutes on, the refresh is due: Manual only still never refreshes; every 5 min refreshes exactly once, then waits again.
+      Date.now=()=>nativeNow()+600000;
+      await setRefresh(0);await reshow();
+      assert(refreshes===0,`Manual only: no automatic Board refresh even when one would be due (${refreshes})`);
+      await setRefresh(300);await reshow();
+      await until(()=>refreshes===1,'one Board refresh once it is due');
+      await new Promise(r=>setTimeout(r,1500));await reshow();
+      assert(refreshes===1,`exactly one Board refresh when due, none right after it (${refreshes})`);
+      assert($('usage-notice').textContent.includes('Local check complete'),'a Board refresh also updates the Usage page notice');
+    }finally{Date.now=nativeNow;document.hasFocus=nativeFocus;AppIPC.invoke=nativeInvoke;await setRefresh(refreshSetting);}
+    {const probe=document.createElement('i');probe.style.color='var(--yellow)';document.body.append(probe);const amber=getComputedStyle(probe).color;probe.remove();
+     const cell=row(c).children[4],was=cell.dataset.high;cell.dataset.high='true';const ctxColor=getComputedStyle(cell).color;cell.dataset.high=was;
+     assert(ctxColor!==amber,'on the Board a high context is not drawn in the needs-you colour');}
     assert($('home-body').children[0]===row(c)&&row(c).children[0].textContent==='● needs you'&&row(x).dataset.state!=='needs_you','the session that needs you is the first row');
     assert(/^1 need you · [0-2] working · 0 stopped$/.test($('home-counts').textContent),'the header counts need you, working and stopped');
     assert($('home-counts').querySelector('[data-state=needs_you]')?.textContent==='1'&&Math.round(row(c).getBoundingClientRect().height)===28,'header counts carry their state colour and rows are 28 px');

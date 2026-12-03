@@ -326,3 +326,38 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 .flow-inherit{color:var(--orange)}
 :root[data-theme=light] .flow-inherit,:root[data-theme=papercolor-light] .flow-inherit{color:color-mix(in srgb,var(--orange) 70%,var(--text))}
 @media (forced-colors:active){.flow-inherit{text-decoration:underline}}
+/* Usage: plan pool control. One 24 px line per window: name, a bar with marks at 85 and 90 %, then the figure, its word and the
+   reading's age. A muted fill by default; above 85 % ("high") the text colour with the word, never louder than needs you;
+   only above 90 % ("near limit") the error colour; an unknown reading draws no fill at all. Theme tokens only. */
+.usage-pool{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px;font-family:var(--mono);font-size:12px}
+.pool-row{display:flex;align-items:center;gap:8px;height:24px;white-space:nowrap;color:var(--text)}
+.pool-name{flex:none;width:7ch;color:var(--muted)}
+.pool-track{position:relative;flex:0 1 320px;min-width:120px;height:10px;border:1px solid var(--line-strong);background:var(--bg)}
+.pool-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--muted)}
+.pool-tick{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--text)}
+.pool-text{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pool-row[data-level=high] .pool-fill{background:var(--text)}.pool-row[data-level=high] .pool-text{color:var(--text)}
+.pool-row[data-level=limit] .pool-fill{background:var(--red)}.pool-row[data-level=limit] .pool-text{color:var(--red)}
+.pool-row[data-level=unknown] .pool-text,.pool-row[data-level=none] .pool-text{color:var(--muted)}
+.pool-empty{margin:0;height:24px;line-height:24px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.usage-line{display:flex;align-items:center;gap:4px;min-width:0}
+.usage-line-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.usage-help{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border:1px solid var(--line);color:var(--muted);cursor:help;font-size:11px;vertical-align:middle}
+.usage-help:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+/* Per-session context: a small bar spanning 0 to 500k with a mark at 250k; above it the text colour and the word "high" (no warning colour). */
+.usage-ctx{white-space:nowrap}
+.ctx-track{position:relative;display:inline-block;width:56px;height:8px;margin-right:6px;border:1px solid var(--line-strong);vertical-align:middle;background:var(--bg)}
+.ctx-fill{position:absolute;left:0;top:0;bottom:0;background:var(--muted)}
+.ctx-tick{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--text)}
+.usage-ctx[data-high=true] .ctx-fill{background:var(--text)}
+.usage-ctx[data-high=true] .ctx-text{color:var(--text)}
+/* On the Board amber means "needs you" only: there a high context is the word "high" in plain text. */
+#home-table .home-ctx[data-high=true]{color:var(--text)}
+.usage-meta{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+.usage-meta .usage-status,.usage-meta .usage-when{cursor:default}
+/* The Board's Context column shows only once a session has a context figure. */
+#home-table th.home-ctx{width:11ch}
+#home-table:not([data-ctx=on]) .home-ctx{display:none}
+#home-table .home-ctx{color:var(--muted)}
+@media (forced-colors:active){.pool-fill,.ctx-fill{background:CanvasText}.pool-tick,.ctx-tick{background:Highlight}}
+.usage-card>small{display:block;margin-top:2px}

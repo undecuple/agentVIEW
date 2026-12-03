@@ -57,7 +57,7 @@ sequenceDiagram
   participant L as live.rs usage_view
   participant UV as UsageView (own connection and mutex)
   participant F as provider session record
-  UI->>L: usage_refresh (button or timed, only while visible)
+  UI->>L: usage_refresh (button, or timed per the setting while the Usage page or, at most every 5 min, the Board is shown)
   L->>L: ensure main manager exists (migrations and lease)
   L->>UV: refresh_usage(roots)
   loop each registered session
