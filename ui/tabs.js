@@ -5,6 +5,7 @@
   const groups=[['General',()=>[...document.querySelectorAll('#settings-form fieldset'),document.getElementById('settings-form')?.querySelector('.settings-save'),document.getElementById('quit-box')]],
     ['Data',()=>[document.getElementById('bundle-box'),document.getElementById('backup-box')]],
     ['Notifications',()=>['hook-box','desk-box','wait-box','adv-notify','hookcfg-box','mail-box','codexcfg-box','limits-box'].map(id=>document.getElementById(id))],
+    ['Machine',()=>[document.getElementById('machine-box')]],
     ['About',()=>[panel.querySelector('.settings-about'),document.getElementById('ih-box')]]];
   const bar=document.createElement('div');bar.className='pill-tabs';bar.setAttribute('role','tablist');bar.setAttribute('aria-label','Settings sections');
   const head=panel.querySelector('.panel-title');head.after(bar);

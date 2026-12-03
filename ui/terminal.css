@@ -239,6 +239,17 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 
 /* Board: one 28 px row per session (27 px cell plus its 1 px rule); the state is a dot plus a word. Amber is only for "needs you", red for stuck and
    can't start, green for working, hollow dim dots for idle and stopped. The accent (the app's primary) only marks focus. */
+/* Machine line at the top of the Board: one quiet 22 px line, dim text; only a hot part (load above the CPU count, a nearly full
+   or refused folder) takes the error colour, and its text always carries the word. */
+.machine-strip{display:flex;align-items:center;gap:8px;height:22px;margin:-4px 0 8px;font-family:var(--mono);font-size:12px;line-height:22px;color:var(--muted);white-space:nowrap;overflow:hidden;border-bottom:1px solid var(--line)}
+#machine-line{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.machine-sep{color:var(--line-strong);margin:0 8px}
+.machine-part{cursor:default}
+.machine-part[data-hot=true]{color:var(--red)}
+.machine-part:focus-visible,.machine-link:focus-visible{outline:1px solid var(--primary,var(--accent));outline-offset:1px}
+:root[data-theme] .machine-strip .machine-link{flex:none;min-height:0;height:20px;padding:0 4px;border:0;background:transparent;color:var(--muted);font-size:12px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+:root[data-theme] .machine-strip .machine-link:hover{color:var(--text)}
+.machine-grid textarea{resize:vertical;font-family:var(--mono)}
 .home-bar{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 0;font-size:12px;color:var(--text)}
 :root[data-theme] .home-bar button{min-height:24px;padding:2px 8px;font-size:12px}
 .home-help{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--line);color:var(--muted);cursor:help;margin-left:auto}

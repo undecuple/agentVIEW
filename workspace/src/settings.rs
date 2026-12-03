@@ -45,6 +45,12 @@ pub struct AppSettings {
     pub terminal_scrollback:u32,
     pub usage_refresh_seconds:u16,
     pub quick_prompts:Vec<QuickPrompt>,
+    /// Settings › Machine: folders whose free space the Board shows (absolute, canonical, at most 8). Empty by default.
+    #[serde(default)]
+    pub machine_disks:Vec<String>,
+    /// Settings › Machine: one folder whose entries the Board counts as held locks (names only). Empty means none.
+    #[serde(default)]
+    pub machine_lock_dir:String,
 }
 fn default_close_behavior()->String{"stop".into()}
 fn default_follow_cli()->bool{true}
@@ -58,6 +64,7 @@ impl Default for AppSettings {
             QuickPrompt{id:"status".into(),label:"Summarize status".into(),prompt:"Summarize the current project status, completed work, blockers, and the next concrete step.".into()},
             QuickPrompt{id:"handoff".into(),label:"Prepare handoff".into(),prompt:"Prepare a concise handoff with the current state, evidence, open issues, and next actions. Follow the existing project rules.".into()},
         ],
+        machine_disks:Vec::new(),machine_lock_dir:String::new(),
     }}
 }
 
@@ -104,6 +111,12 @@ impl<'de> Deserialize<'de> for FutureVersion {
 fn plain_text(value:&str)->bool{
     !value.chars().any(|c|c.is_control()||matches!(c,'\u{2028}'|'\u{2029}'|'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{feff}'|'\u{200b}'|'\u{2060}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
+pub const MAX_MACHINE_DISKS:usize=8;
+/// The shape of a Machine path: absolute, at most 256 bytes, plain text, no empty, "." or ".." part and no trailing
+/// slash. Whether it exists and is free of symlinks is checked when it is saved and on every read.
+pub fn machine_path_ok(p:&str)->bool{
+    p=="/"||(p.len()<=256&&plain_text(p)&&p.strip_prefix('/').is_some_and(|rest|rest.split('/').all(|c|!c.is_empty()&&c!="."&&c!="..")))
+}
 impl AppSettings {
     pub fn validate(&self)->Result<()>{
         let one_of=|s:&str,allowed:&[&str]|allowed.contains(&s);
@@ -116,6 +129,16 @@ impl AppSettings {
             ||!(10..=24).contains(&self.terminal_font_size)||self.terminal_scrollback>10000
             ||![0,60,300,900].contains(&self.usage_refresh_seconds)||self.quick_prompts.len()>24{
             return Err("Invalid application settings".into());
+        }
+        // A path is kept exactly as typed: one with a space (or other white space) at either end is refused, not trimmed,
+        // since "/srv/jobs " and "/srv/jobs" can be two different folders.
+        if self.machine_disks.iter().chain([&self.machine_lock_dir]).any(|p|p.trim()!=p){
+            return Err("Invalid Machine settings: a path starts or ends with a space; remove it or rename the folder".into());
+        }
+        let mut disks=HashSet::new();
+        if self.machine_disks.len()>MAX_MACHINE_DISKS||!self.machine_disks.iter().all(|p|machine_path_ok(p)&&disks.insert(p.as_str()))
+            ||!(self.machine_lock_dir.is_empty()||machine_path_ok(&self.machine_lock_dir)){
+            return Err("Invalid Machine settings: use up to 8 different absolute folder paths".into());
         }
         let mut ids=HashSet::new();
         for preset in &self.quick_prompts{

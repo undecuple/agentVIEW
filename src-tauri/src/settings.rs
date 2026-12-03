@@ -9,8 +9,17 @@ use std::os::unix::fs::{DirBuilderExt,MetadataExt,OpenOptionsExt};
 pub fn app_settings_snapshot(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>)->Result<SettingsSnapshot,String>{
     super::with_store(&window,&state,|s|s.settings_snapshot())
 }
+// New Machine folders must exist and be free of symlinks. Those checks touch the filesystem (a stalled mount can hang
+// them), so they run on a blocking thread, outside the store lock, against the revision being replaced, and wait at most
+// 2 s per folder (machine.rs); a folder that does not answer fails the save, so the page's preference queue never waits on
+// a stalled mount. The save itself still requires that revision, so nothing saved in between is overwritten unchecked.
 #[tauri::command]
-pub fn app_settings_save(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>,expected_revision:u64,settings:AppSettings)->Result<SettingsSnapshot,String>{
+pub async fn app_settings_save(window:tauri::WebviewWindow,state:tauri::State<'_,super::WorkspaceState>,expected_revision:u64,settings:AppSettings)->Result<SettingsSnapshot,String>{
+    let before=super::with_store(&window,&state,|s|s.settings_snapshot())?;
+    settings.validate()?;
+    if before.revision!=expected_revision{return Err("Settings changed in another view; reload before saving".into());}
+    let new=settings.clone();
+    tauri::async_runtime::spawn_blocking(move||super::machine::check_new(&before.settings,&new)).await.map_err(|_|"The Machine folders could not be checked".to_string())??;
     super::with_store(&window,&state,|s|s.settings_save(expected_revision,settings))
 }
 #[tauri::command]

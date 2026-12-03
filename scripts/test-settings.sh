@@ -6,6 +6,7 @@ run=${1:-$(mktemp -d /tmp/agentview-settings.XXXXXX)}
 mkdir -p "$run";run=$(realpath "$run")
 test ! -e "$run/data" || { echo 'Choose a fresh settings evidence directory';exit 2; }
 mkdir -m700 "$run/data" "$run/config"
+ln -s "$run/config" "$run/machine-link"  # Settings › Machine must refuse it
 printf 'allow = []\n' > "$run/config/allowlist.toml";chmod 600 "$run/config/allowlist.toml"
 export AGENT_APP_DATA_DIR="$run/data" AGENT_APP_CONFIG="$run/config/allowlist.toml" AGENT_APP_TEST_SETTINGS=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
@@ -41,7 +42,11 @@ done
 python3 - "$run" <<'PYCHECK'
 import json,os,sqlite3,stat,sys
 from pathlib import Path
-run=Path(sys.argv[1]);reports=list((run/'data/exports').glob('*.json'));assert reports
+run=Path(sys.argv[1]);reports=[p for p in (run/'data/exports').glob('*.json') if not p.name.startswith('agentview-bundle-')];assert reports
+bundles=list((run/'data/exports').glob('agentview-bundle-*.json'));assert bundles
+for path in bundles:
+    b=json.loads(path.read_text());s=b['payload']['settings']
+    assert 'machine_disks' not in s and 'machine_lock_dir' not in s and str(run) not in path.read_text(), 'bundles never carry Machine paths or keys'
 for path in reports:
     text=path.read_text();report=json.loads(text)
     assert 'DIAGNOSTIC_SECRET_MARKER' not in text and 'FUTURE_PRIVATE_MARKER' not in text

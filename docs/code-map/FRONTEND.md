@@ -8,7 +8,7 @@ The workspace window loads one HTML page, `ui/workspace.html`, and a set of plai
 
 | Page key | Section id | Sidebar button | Script |
 |---|---|---|---|
-| board (home, default startup page) | `home` | `show-board` | `home.js` (session states from `live_states`, read through `states.js`, shared with the Sessions tabs, bar and switcher; opens tabs through `AppLive` in `live.js`) |
+| board (home, default startup page) | `home` | `show-board` | `home.js` (session states from `live_states`, read through `states.js`, shared with the Sessions tabs, bar and switcher; opens tabs through `AppLive` in `live.js`), `machine.js` (the machine line at the top from `machine_status`, read with the Board's state reads through `AppStates.subscribe`, at most once per 5 s while shown; no timer of its own; also Settings › Machine) |
 | agents (demo only) | `deck` | `show-agents` | `workspace.js` |
 | sessions | `live` | `show-live` | `live.js` (tab, bar, switcher and needs-you pill states from `states.js`) |
 | overview | `overview` | `show-overview` | `overview.js` |

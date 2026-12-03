@@ -237,6 +237,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/webhook.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/webhook.js"))),
         "/backup.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/backup.js"))),
         "/home.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/home.js"))),
+        "/machine.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/machine.js"))),
         "/navcounts.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/navcounts.js"))),
         "/welcome.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/welcome.js"))),
         "/docs.js" => Some(("text/javascript; charset=utf-8", include_str!("../../ui/docs.js"))),
