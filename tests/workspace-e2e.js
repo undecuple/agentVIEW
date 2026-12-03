@@ -11,6 +11,9 @@
     assert(document.body.dataset.page==='board'||document.body.dataset.page==='welcome','the Board is the home page');
     await AppWelcome.firstRun();AppNav.navigate('board');assert(!$('home').hidden&&$('show-board').getAttribute('aria-current')==='page','the Board opens from its sidebar entry');
     await until(()=>!$('home-empty').hidden&&$('home-empty').textContent==='No sessions yet — + New session on the Sessions page','an empty Board is one line');
+    await until(()=>/load [0-9.]+\/\d+/.test($('machine-line').textContent)&&/mem [0-9.]+\/[0-9.]+[GT]/.test($('machine-line').textContent)&&!$('machine-setup').hidden,'the machine line shows load and memory, and the setup link while nothing is chosen');
+    assert($('machine-strip').getBoundingClientRect().height<=24&&!/disk|locks/.test($('machine-line').textContent),'the machine line is one quiet line with nothing personal by default');
+    {const m=await invoke('machine_status');assert(m&&m.load&&m.memory&&Number.isSafeInteger(m.revision)&&Array.isArray(m.disks)&&m.disks.length===0&&m.locks===null,'machine_status answers in the workspace window');}
     await AppPrefs.patch({demo_mode:true});await until(()=>document.body.dataset.demo==='true','demo workspace enabled for this test');AppNav.navigate('agents');
     assert(document.body.dataset.demoTimer==='5000','the demo moves on every 5 s while its page is shown');
     AppNav.navigate('sessions');assert(document.body.dataset.demoTimer==='off','the demo timer stops while another page is shown');AppNav.navigate('agents');

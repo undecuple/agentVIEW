@@ -29,6 +29,25 @@ the window is focused. There is no background system schedule. Preset buttons
 always paste without Enter; adding a preset does not grant tool permissions.
 Preset text is saved locally and excluded from diagnostics.
 
+Settings › Machine holds what the Board's machine line watches besides load and
+memory: up to 8 folders whose free space it shows and one lock folder whose
+entries it counts (nothing in it is opened or followed). Entry names show on
+hover only when the lock folder belongs to you and nobody else can write to it
+(checked on the opened folder); names matching a deny rule are left out and
+token-like text is redacted. Any other folder shows its count only, and a listing
+that fails reads as n/a, never as a count. Both are empty by default. Paths must
+be absolute and canonical, with no space at either end (refused, not trimmed); a symlink, or a
+path through one, is refused when it is saved and again on every read (each part
+of the path is opened in turn without following a symlink). They are
+saved with the other preferences, left out of export bundles (an import keeps the
+ones set on this computer) and out of diagnostics. The line is read with the
+Board's session states (every 5 s at most) while the Board is shown and the
+window is visible; it has no timer of its own. Each folder is read on its own
+probe thread and waited for at most 2 s; a folder that does not answer (a stalled
+network mount, say) reads as n/a, never has more than one read outstanding, and
+at most 9 probe threads exist at once. A save waits the same 2 s per new folder
+and fails if one does not answer.
+
 ## Palette and artwork
 
 There are four palettes plus System. Light adapts the official light palette of

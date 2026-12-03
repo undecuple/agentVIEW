@@ -81,6 +81,39 @@
           $('wait-on').checked=false;$('wait-on').dispatchEvent(new Event('change'));await until(()=>$('wait-state').textContent==='Off.','wait alert switched off');
           const off=await invoke('wait_alert');assert(off.chosen===false&&!off.enabled&&off.minutes===12,'wait alert off keeps the minutes');
         }
+        { // Settings › Machine: empty by default, shape-checked, symlinks refused, shown on the Board, never in a bundle
+          window.AppSettingsTabs.select('machine');assert(vis('machine-box')&&!vis('wait-box')&&!vis('hook-box')&&!vis('bundle-box'),'the Machine card shows on its own tab');
+          const s0=(await snapshot()).settings;assert(s0.machine_disks.length===0&&s0.machine_lock_dir===''&&$('machine-disks').value===''&&$('machine-locks').value==='','nothing is watched by default');
+          const data=(await invoke('app_about')).data_directory,run=data.slice(0,data.lastIndexOf('/'));
+          const mset=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input'));};
+          const msave=async(disks,lock)=>{mset('machine-disks',disks);mset('machine-locks',lock);$('machine-save').click();await until(()=>/^(Saved\.|Not saved|Up to|Use absolute)/.test($('machine-state').textContent),'machine save finished');return $('machine-state').textContent;};
+          const rev=(await snapshot()).revision;
+          assert((await msave('tmp','')).startsWith('Use absolute'),'a relative folder is refused');
+          assert((await msave(Array.from({length:9},(_,i)=>'/d'+i).join('\n'),'')).startsWith('Up to 8'),'more than 8 folders are refused');
+          assert(/symlink/.test(await msave(run+'/machine-link','')),'a symlinked folder is refused');
+          assert(/symlink/.test(await msave('',run+'/machine-link')),'a symlinked lock folder is refused');
+          assert((await msave(data+'/../data','')).startsWith('Not saved'),'a path with .. is refused');
+          assert(/space at the start or end/.test(await msave(data+' ',''))&&/space at the start or end/.test(await msave('',' '+data)),'a path with a space at either end is refused, not trimmed');
+          let rawSpace='';try{await invoke('app_settings_save',{expectedRevision:rev,settings:{...(await snapshot()).settings,machine_lock_dir:data+' '}});}catch(e){rawSpace=String(e);}assert(/starts or ends with a space/.test(rawSpace),'the command refuses a path with a surrounding space too');
+          let raw=false;try{await invoke('app_settings_save',{expectedRevision:rev,settings:{...(await snapshot()).settings,machine_disks:['/x/']}});}catch(_){raw=true;}assert(raw,'the command refuses a badly shaped path too');
+          assert((await snapshot()).revision===rev,'nothing refused was saved');
+          mset('machine-disks','/\n'+data);mset('machine-locks',data);$('machine-save').click();
+          assert($('machine-disks').disabled&&$('machine-locks').disabled&&$('machine-save').disabled,'both fields are disabled while the save runs');
+          await until(()=>/^(Saved\.|Not saved)/.test($('machine-state').textContent),'machine save finished');
+          assert($('machine-state').textContent==='Saved.'&&!$('machine-disks').disabled&&!$('machine-locks').disabled,'absolute canonical folders are saved and the fields come back');
+          const st=(await snapshot()).settings;assert(st.machine_disks.join('|')==='/|'+data&&st.machine_lock_dir===data,'machine paths persisted in the app settings');
+          const m=await invoke('machine_status');
+          assert(m.load&&m.load.cpus>0&&m.memory&&m.memory.total>=m.memory.used&&m.disks.length===2&&m.disks.every(d=>!d.problem&&d.total>0),'load, memory and free space are read');
+          assert(m.locks&&!m.locks.problem&&m.locks.count>=1&&m.locks.names.includes('workspace.sqlite3')&&!m.locks.more&&m.locks.names_note===null,'a private lock folder of this account is counted by name');
+          assert(m.revision===(await snapshot()).revision,'the reading carries the settings revision it was taken for');
+          AppNav.navigate('board');await until(()=>/load [0-9.]+\/\d+/.test($('machine-line').textContent)&&/mem /.test($('machine-line').textContent)&&/disk data /.test($('machine-line').textContent)&&/locks \d/.test($('machine-line').textContent),'the Board shows the machine line');
+          assert($('machine-setup').hidden&&$('machine-strip').getBoundingClientRect().height<=24,'one line, no setup link once folders are chosen');
+          const b=await invoke('bundle_export');assert(b.name,'bundle exported for the path check (done by the test script)');
+          AppNav.navigate('settings');window.AppSettingsTabs.select('machine');
+          assert((await msave('',''))==='Saved.'&&(await snapshot()).settings.machine_disks.length===0,'machine folders can be cleared');
+          AppNav.navigate('board');await until(()=>!$('machine-setup').hidden&&!/disk/.test($('machine-line').textContent),'with nothing chosen: load and memory plus the setup link');
+          $('machine-setup').click();await until(()=>!$('settings').hidden&&vis('machine-box'),'the setup link opens Settings › Machine');
+        }
         window.AppSettingsTabs.select('about');assert(vis('ih-box')&&!vis('desk-box'),'the issue helper shows on the About tab');
         const set=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input'));};
         await until(()=>$('ih-version').value.startsWith('agentVIEW '),'issue helper knows the version');

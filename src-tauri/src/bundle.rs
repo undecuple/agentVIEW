@@ -17,9 +17,16 @@ const MAX_PAGES: usize = 2000;
 struct Page { shelf: String, title: String, body: String }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Payload { settings: AppSettings, pages: Vec<Page> }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+struct Payload { #[serde(serialize_with = "settings_without_machine")] settings: AppSettings, pages: Vec<Page> }
+/// The settings fields that belong to this computer: never written into a bundle, not even empty, so a format-1 reader
+/// from before they existed (which refuses unknown fields) still reads a new bundle.
+const MACHINE_KEYS: [&str; 2] = ["machine_disks", "machine_lock_dir"];
+fn settings_without_machine<S: serde::Serializer>(settings: &AppSettings, out: S) -> Result<S::Ok, S::Error> {
+    let mut v = serde_json::to_value(settings).map_err(serde::ser::Error::custom)?;
+    if let Some(o) = v.as_object_mut() { for k in MACHINE_KEYS { o.remove(k); } }
+    v.serialize(out)
+}
+#[derive(Serialize)]
 struct Bundle { format: u32, app: String, payload_sha256: String, payload: Payload }
 
 #[derive(Serialize)]
@@ -84,11 +91,19 @@ fn compact(json: &str) -> Vec<u8> {
 /// The preferences an import applies: the bundle's, except that "Resume sessions when the app starts" stays as it is
 /// now. That setting starts CLI processes on the next launch, so only the person can turn it on, never a file.
 fn imported_settings(bundle: &AppSettings, current: &AppSettings) -> AppSettings {
-    AppSettings { resume_on_start: current.resume_on_start, ..bundle.clone() }
+    // Machine paths belong to this computer: a bundle never carries them and an import keeps the ones set here.
+    AppSettings { resume_on_start: current.resume_on_start, machine_disks: current.machine_disks.clone(), machine_lock_dir: current.machine_lock_dir.clone(), ..bundle.clone() }
 }
 /// The current value when the bundle carries a different one (the preview says it is kept), otherwise None.
 fn resume_kept(bundle: &AppSettings, current: &AppSettings) -> Option<bool> {
     (bundle.resume_on_start != current.resume_on_start).then_some(current.resume_on_start)
+}
+
+/// The file an export writes: the payload with its digest, indented. Machine paths are cleared and their keys left out.
+fn export_bytes(settings: AppSettings, pages: Vec<Page>) -> Result<Vec<u8>, String> {
+    let payload = Payload { settings: AppSettings { machine_disks: Vec::new(), machine_lock_dir: String::new(), ..settings }, pages };
+    let bundle = Bundle { format: FORMAT, app: env!("CARGO_PKG_VERSION").into(), payload_sha256: digest(&payload)?, payload };
+    serde_json::to_vec_pretty(&bundle).map_err(|_| "Cannot encode the bundle".to_string())
 }
 
 #[tauri::command]
@@ -99,9 +114,7 @@ pub fn bundle_export(window: tauri::WebviewWindow, state: tauri::State<super::Wo
         for m in s.notes_list("")? { let n: Note = s.note_get(m.id)?; pages.push(Page { shelf: n.shelf, title: n.title, body: n.body }); }
         Ok((settings, pages))
     })?;
-    let payload = Payload { settings, pages: notes };
-    let bundle = Bundle { format: FORMAT, app: env!("CARGO_PKG_VERSION").into(), payload_sha256: digest(&payload)?, payload };
-    let bytes = serde_json::to_vec_pretty(&bundle).map_err(|_| "Cannot encode the bundle")?;
+    let bytes = export_bytes(settings, notes)?;
     if bytes.len() as u64 > MAX_BUNDLE { return Err("The bundle would exceed 24 MB".into()); }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "Clock unavailable")?.as_secs();
     let name = format!("agentview-bundle-{nonce}-{}.json", std::process::id());
@@ -174,6 +187,29 @@ mod tests {
         let on = AppSettings { resume_on_start: true, ..AppSettings::default() };
         assert!(imported_settings(&current, &on).resume_on_start, "nor does a bundle with it off turn it off");
         assert_eq!(resume_kept(&bundle, &on), None, "same value: nothing to say");
+    }
+    #[test]
+    fn import_keeps_this_computers_machine_paths() {
+        let here = AppSettings { machine_disks: vec!["/srv".into()], machine_lock_dir: "/run/locks".into(), ..AppSettings::default() };
+        let bundle = AppSettings { machine_disks: vec!["/elsewhere".into()], machine_lock_dir: "/elsewhere/locks".into(), ..AppSettings::default() };
+        let applied = imported_settings(&bundle, &here);
+        assert_eq!((applied.machine_disks, applied.machine_lock_dir), (here.machine_disks, here.machine_lock_dir));
+    }
+
+    #[test]
+    fn an_exported_bundle_has_no_machine_keys_and_reads_back() {
+        let here = AppSettings { theme: "light".into(), machine_disks: vec!["/srv/private".into()], machine_lock_dir: "/run/private-locks".into(), ..AppSettings::default() };
+        let bytes = export_bytes(here, vec![Page { shelf: "Inbox".into(), title: "t".into(), body: "b".into() }]).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(!text.contains("machine_") && !text.contains("/srv/private") && !text.contains("private-locks"), "{text}");
+        // The settings keys are exactly those of the record before Machine existed: every current key but the two.
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let keys: std::collections::BTreeSet<String> = v["payload"]["settings"].as_object().unwrap().keys().cloned().collect();
+        let mut before: std::collections::BTreeSet<String> = serde_json::to_value(AppSettings::default()).unwrap().as_object().unwrap().keys().cloned().collect();
+        for k in MACHINE_KEYS { assert!(before.remove(k), "{k} is a current settings key"); }
+        assert_eq!(keys, before);
+        let b = parse(&text).expect("the new export reads back, digest included");
+        assert_eq!((b.payload.settings.theme.as_str(), b.payload.settings.machine_disks.len(), b.payload.settings.machine_lock_dir.as_str()), ("light", 0, ""));
     }
 
     /// A bundle written by the version before `resume_on_start` existed: the same export code, with the settings record

@@ -194,3 +194,31 @@ fn resume_on_start_is_off_by_default_and_for_settings_saved_before_it_existed(){
     seed(&path,1,1,&json!({"version":1,"settings":older}).to_string());
     let loaded=store.settings_snapshot().unwrap();assert!(loaded.recovery.is_none());assert!(!loaded.settings.resume_on_start);
 }
+
+#[test]
+fn machine_paths_are_empty_by_default_shape_checked_and_capped(){
+    let d=AppSettings::default();assert!(d.machine_disks.is_empty()&&d.machine_lock_dir.is_empty());
+    let (_temp,path,mut store)=fixture();
+    let mut older=serde_json::to_value(AppSettings::default()).unwrap();let o=older.as_object_mut().unwrap();o.remove("machine_disks");o.remove("machine_lock_dir");
+    seed(&path,1,1,&json!({"version":1,"settings":older}).to_string());
+    let loaded=store.settings_snapshot().unwrap();assert!(loaded.recovery.is_none()&&loaded.settings.machine_disks.is_empty(),"settings saved before Machine existed still load");
+    let ok=AppSettings{machine_disks:vec!["/".into(),"/srv/data".into()],machine_lock_dir:"/run/locks".into(),..AppSettings::default()};
+    let saved=store.settings_save(1,ok.clone()).unwrap();assert_eq!(saved.settings.machine_disks,ok.machine_disks);
+    for bad in [vec!["relative".to_string()],vec!["/a/../b".into()],vec!["/a/./b".into()],vec!["/a//b".into()],vec!["/a/".into()],vec!["/a\nb".into()],vec!["/a".into(),"/a".into()],
+        vec![format!("/{}","x".repeat(300))],(0..9).map(|i|format!("/d{i}")).collect()]{
+        assert!(AppSettings{machine_disks:bad.clone(),..AppSettings::default()}.validate().is_err(),"{bad:?}");
+    }
+    for bad in ["x","/a/..","/a/"]{assert!(AppSettings{machine_lock_dir:bad.into(),..AppSettings::default()}.validate().is_err(),"{bad}");}
+    assert!(AppSettings{machine_disks:(0..8).map(|i|format!("/d{i}")).collect(),..AppSettings::default()}.validate().is_ok(),"eight folders are allowed");
+}
+
+#[test]
+fn machine_paths_with_surrounding_white_space_are_refused_not_trimmed(){
+    for bad in ["/srv/jobs "," /srv/jobs","/srv/jobs\u{a0}","\u{2003}/srv","/srv/jobs\t"," "]{
+        let e=AppSettings{machine_disks:vec![bad.into()],..AppSettings::default()}.validate().unwrap_err();
+        assert!(e.contains("starts or ends with a space"),"{bad:?}: {e}");
+        let e=AppSettings{machine_lock_dir:bad.into(),..AppSettings::default()}.validate().unwrap_err();
+        assert!(e.contains("starts or ends with a space"),"lock {bad:?}: {e}");
+    }
+    assert!(AppSettings{machine_disks:vec!["/srv/my jobs".into()],machine_lock_dir:"/run/held locks".into(),..AppSettings::default()}.validate().is_ok(),"a space inside a path is fine");
+}
