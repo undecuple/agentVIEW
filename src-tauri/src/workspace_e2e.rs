@@ -18,7 +18,7 @@ pub fn intercept(req: &Request<Vec<u8>>) -> Option<Response<Vec<u8>>> {
             let script = if std::env::var_os("AGENT_APP_TEST_LIVE").is_some() {
                 let root=std::env::var("AGENT_APP_TEST_PROJECT_ROOT").expect("fixture root");
                 assert!(root.chars().all(|c| c.is_ascii_alphanumeric() || "/_- .".contains(c)));
-                let bg=std::env::var("AGENT_APP_TEST_BG").ok().filter(|m|m=="default"||m=="background");
+                let bg=std::env::var("AGENT_APP_TEST_BG").ok().filter(|m|["default","background","reset","import","saved"].contains(&m.as_str()));
                 let script=if let Some(mode)=&bg{format!("const BG_MODE='{mode}';\n{}",include_str!("../../tests/background-e2e.js"))}else if std::env::var_os("AGENT_APP_TEST_CANCEL").is_some(){include_str!("../../tests/live-close-e2e.js").to_string()}else{include_str!("../../tests/live-e2e.js").to_string()};
                 let theme=if std::env::var("AGENT_APP_TEST_THEME").as_deref()==Ok("light"){"light"}else{"dark"};
                 format!("const TEST_PHASE='{phase}'; const PROJECT_ROOT='{root}'; const TEST_LAYOUT={}; const TEST_THEME='{theme}';\n{}", std::env::var_os("AGENT_APP_TEST_LAYOUT").is_some(), script)
@@ -60,4 +60,44 @@ pub fn viewer_intercept(target: &str) -> Option<Response<Vec<u8>>> {
         return Some(response("text/plain","ok"));
     }
     None
+}
+
+/// The e2e holds active right now, for the close log: "store+sessions", "store", "sessions" or "none".
+pub fn holds() -> &'static str {
+    match crate::background::CLOSE_HOLDS.load(Ordering::SeqCst) { 3 => "store+sessions", 1 => "store", 2 => "sessions", _ => "none" }
+}
+
+/// Holds the guard's flag in CLOSE_HOLDS until the close is decided or `limit` passes. Runs with the guard held: an
+/// expiry is logged and the flag cleared before the guard is dropped, so the close never sees a hold that has ended.
+fn hold_until_decided(what: &str, bit: u8, done: &dyn Fn() -> bool, limit: std::time::Duration, ready: &std::sync::mpsc::Sender<String>) {
+    use crate::background::CLOSE_HOLDS;
+    CLOSE_HOLDS.fetch_or(bit, Ordering::SeqCst);
+    let _ = ready.send(what.to_string());
+    let until = std::time::Instant::now() + limit;
+    while !done() && std::time::Instant::now() < until { std::thread::sleep(std::time::Duration::from_millis(5)); }
+    if !done() { eprintln!("WORKSPACE_E2E close-busy expired={what}"); }
+    CLOSE_HOLDS.fetch_and(!bit, Ordering::SeqCst);
+}
+
+/// AGENT_APP_TEST_CLOSE_BUSY=store holds the workspace store from before the close until the close is decided (or 20 s);
+/// "both" also holds the session manager that long, so the close cannot count the sessions within its wait. Returns once
+/// the holds are in place, so the close that follows meets them.
+pub fn hold_for_close(app: &tauri::AppHandle, manager: bool) {
+    use tauri::Manager;
+    let limit = std::time::Duration::from_secs(20);
+    let decided = crate::background::CLOSE_DECIDED.load(Ordering::SeqCst);
+    let done = move || crate::background::CLOSE_DECIDED.load(Ordering::SeqCst) != decided;
+    let (ready, held) = std::sync::mpsc::channel();
+    let (a, b) = (app.clone(), app.clone());
+    let store = ready.clone();
+    std::thread::spawn(move || {
+        let state = a.state::<crate::WorkspaceState>();
+        let Ok(m) = state.0.as_ref() else { return };
+        let _g = m.lock();
+        hold_until_decided("store", 1, &done, limit, &store);
+    });
+    if manager {
+        std::thread::spawn(move || b.state::<crate::live::LiveState>().hold_manager(|| hold_until_decided("sessions", 2, &done, limit, &ready)));
+    }
+    for _ in 0..(1 + usize::from(manager)) { if let Ok(what) = held.recv_timeout(std::time::Duration::from_secs(5)) { eprintln!("WORKSPACE_E2E close-busy held={what}"); } }
 }

@@ -7,6 +7,11 @@
 #   D SIGTERM to a hidden app stops the session, removes the socket and exits
 #   E a first instance that owns the socket but never answers does not block a new start (default mode)
 #   F the same, but holding the sessions store: the new start refuses with a message and exit status 1
+#   G saved "background", then reset through the command: the close stops the session and quits
+#   H saved, exported, reset, then imported with settings through the command: the close hides
+#   I a fresh launch over data with "background" saved by an earlier launch: the close hides
+# In B, C and D the close lands while the workspace store and the session manager are held until it is decided (a busy
+# manager must hide, never quit); in G, H and I while the store is held.
 # Window visibility is asserted with xwininfo (Map State) on the private Xvfb, not only from log lines.
 # Needs target/debug/agent-app built with --features workspace-e2e.
 set -euo pipefail
@@ -34,6 +39,9 @@ envs() { # $1 = scenario name, $2 = mode
   export AGENT_APP_TEST_POLL_MS=300 AGENT_APP_TEST_LIVE=1 AGENT_APP_TEST_BG="$2" AGENT_APP_TEST_PROJECT_ROOT="$run"
   export AGENT_APP_TEST_CLAUDE="$run/claude-fixture" AGENT_APP_TEST_CODEX="$run/codex-fixture"
   export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
+  # Closes land while the store is held (as by a time-log commit on a busy disk) until the close is decided; in "background"
+  # the session manager is held that long too, so the close cannot count the sessions within its wait.
+  case $2 in background) export AGENT_APP_TEST_CLOSE_BUSY=both;; reset|import|saved) export AGENT_APP_TEST_CLOSE_BUSY=store;; *) unset AGENT_APP_TEST_CLOSE_BUSY;; esac
 }
 launch() { # starts the app in a private Xvfb in the background; sets $app
   timeout --kill-after=5 120 xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'echo "$DISPLAY" > "$1"; exec "$2"' sh "$root/$1/display" "$bin" > "$root/$1/app.log" 2>&1 &
@@ -47,6 +55,11 @@ waitlog() { # $1 scenario, $2 pattern, $3 seconds
   done; return 1
 }
 alive() { kill -0 "$1" 2>/dev/null; }
+decided_busy() { # $1 scenario, $2 = both|store: the close logged the holds that were in place for its own decision
+  local want=store; [ "$2" = both ] && want='store+sessions'
+  grep -q "WORKSPACE_E2E close=[a-z]* holds=$want\$" "$root/$1/app.log" || return 1
+  ! grep -q 'close-busy expired=' "$root/$1/app.log"
+}
 command -v xwininfo >/dev/null || { echo "xwininfo is missing: run inside nix develop (the flake dev shell provides it)"; exit 2; }
 visible() { # $1 scenario: number of mapped (viewable) top-level windows titled like the workspace window
   local d id n=0; d=$(cat "$root/$1/display" 2>/dev/null) || { echo 0; return; }
@@ -97,6 +110,7 @@ launch b
 waitlog b 'WORKSPACE_E2E phase=session-ready' 60 || fail "B: session never became ready"
 wait_visible b 1 10 || fail "B: the window is not mapped before the close"
 waitlog b 'WORKSPACE_E2E close=hidden' 60 || fail "B: window was not hidden"
+decided_busy b both || fail "B: the close was not decided while the store and the session manager were held"
 wait_visible b 0 10 || fail "B: the window is still mapped after hide (hide() did nothing)"
 echo "  window mapped before close, unmapped after hide"
 b_pid=$(cat "$root/b/alpha/.fixture-pid")
@@ -130,6 +144,7 @@ grep -E 'WORKSPACE_E2E (check|terminal_dom)' "$root/b/app.log" | sed 's/^/  /'
 # ---- C: hidden app exits when the last session ends ------------------------------------------------------------
 setup c; envs c background; launch c
 waitlog c 'WORKSPACE_E2E close=hidden' 60 || fail "C: window was not hidden"
+decided_busy c both || fail "C: the close was not decided while the store and the session manager were held"
 c_pid=$(cat "$root/c/alpha/.fixture-pid")
 alive "$c_pid" && kill "$c_pid"
 waitlog c 'WORKSPACE_E2E control=quit why=idle' 30 || fail "C: hidden app did not exit after its last session ended"
@@ -142,6 +157,7 @@ echo "C hidden app exits by itself when no session runs; --quit with nothing run
 # ---- D: a terminating signal to a hidden app takes the quit path --------------------------------------------------------
 setup d; envs d background; launch d
 waitlog d 'WORKSPACE_E2E close=hidden' 60 || fail "D: window was not hidden"
+decided_busy d both || fail "D: the close was not decided while the store and the session manager were held"
 d_pid=$(cat "$root/d/alpha/.fixture-pid")
 app_pid=$(sed -n 's/^WORKSPACE_E2E pid=\([0-9]*\)$/\1/p' "$root/d/app.log" | head -1)
 [ -n "$app_pid" ] || fail "D: the app did not report its pid"
@@ -170,4 +186,50 @@ kill "$hung" 2>/dev/null || true
 grep -q 'holds the sessions store' "$root/f/app.log" || fail "F: no clear message"
 ! grep -q 'WORKSPACE_E2E phase=' "$root/f/app.log" || fail "F: the app started anyway"
 echo "F unresponsive first instance holding the sessions store: refused with a message, exit 1: PASS"
+# ---- G: reset through the command, then close: stop and quit -------------------------------------------------------
+setup g; envs g reset; launch g
+waitlog g 'WORKSPACE_E2E phase=session-ready' 60 || fail "G: session never became ready"
+grep -q 'WORKSPACE_E2E check=reset%20to%20stop' "$root/g/app.log" || fail "G: reset not checked"
+g_pid=$(cat "$root/g/alpha/.fixture-pid")
+wait "$app" && rc=0 || rc=$?
+[ "$rc" = 0 ] || fail "G: expected a clean exit after the close, got $rc"
+grep -q 'WORKSPACE_E2E close=accepted' "$root/g/app.log" || fail "G: close after reset was not accepted"
+if grep -q 'close=hidden' "$root/g/app.log"; then fail "G: close after reset must not hide"; fi
+if alive "$g_pid"; then fail "G: session survived the close after reset"; fi
+decided_busy g store || fail "G: the close was not decided while the store was held"
+echo "G reset through the command, then close: stops the session and quits: PASS (exit $rc)"
+
+# ---- H: bundle import with settings, then close: hide ----------------------------------------------------------------
+setup h; envs h import; launch h
+waitlog h 'WORKSPACE_E2E phase=session-ready' 60 || fail "H: session never became ready"
+grep -q 'WORKSPACE_E2E check=background%20preference%20imported' "$root/h/app.log" || fail "H: import not checked"
+wait_visible h 1 10 || fail "H: the window is not mapped before the close"
+waitlog h 'WORKSPACE_E2E close=hidden' 60 || fail "H: window was not hidden after the import"
+wait_visible h 0 10 || fail "H: the window is still mapped after hide"
+decided_busy h store || fail "H: the close was not decided while the store was held"
+h_pid=$(cat "$root/h/alpha/.fixture-pid")
+alive "$app" || fail "H: app exited although a session runs"
+alive "$h_pid" || fail "H: session died when the window was hidden"
+nodisplay timeout 10 "$bin" --quit >/dev/null || fail "H: --quit failed"
+wait "$app" && rc=0 || rc=$?
+[ "$rc" = 0 ] || fail "H: expected a clean exit after --quit, got $rc"
+if alive "$h_pid"; then fail "H: session survived --quit"; fi
+echo "H bundle import with settings, then close: hides and keeps the session: PASS (exit $rc)"
+
+# ---- I: a fresh launch with "background" saved earlier, then close: hide ---------------------------------------------
+setup i; cp -a "$root/h/data/"workspace.sqlite3* "$root/i/data/"; envs i saved; launch i
+waitlog i 'WORKSPACE_E2E phase=session-ready' 60 || fail "I: session never became ready"
+grep -q 'WORKSPACE_E2E check=background%20preference%20kept%20from%20the%20earlier%20launch' "$root/i/app.log" || fail "I: saved preference not checked"
+wait_visible i 1 10 || fail "I: the window is not mapped before the close"
+waitlog i 'WORKSPACE_E2E close=hidden' 60 || fail "I: window was not hidden on a fresh launch with the saved preference"
+wait_visible i 0 10 || fail "I: the window is still mapped after hide"
+decided_busy i store || fail "I: the close was not decided while the store was held"
+i_pid=$(cat "$root/i/alpha/.fixture-pid")
+alive "$app" || fail "I: app exited although a session runs"
+alive "$i_pid" || fail "I: session died when the window was hidden"
+nodisplay timeout 10 "$bin" --quit >/dev/null || fail "I: --quit failed"
+wait "$app" && rc=0 || rc=$?
+[ "$rc" = 0 ] || fail "I: expected a clean exit after --quit, got $rc"
+if alive "$i_pid"; then fail "I: session survived --quit"; fi
+echo "I fresh launch with the saved background preference: the close hides: PASS (exit $rc)"
 echo "background GUI checks: PASS ($root)"

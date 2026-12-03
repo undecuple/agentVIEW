@@ -2,6 +2,8 @@
 // BG_MODE 'default': the preference is left alone (stop); the window close must stop the session and quit.
 // BG_MODE 'background': the preference is saved, the window close must hide; the shell script then runs the app a second time
 // (show) and later with --quit. This page keeps running while hidden and checks what the user sees after "show".
+// BG_MODE 'reset', 'import' and 'saved' change the preference through the reset and bundle-import commands, or find it
+// saved by an earlier launch, before the same close (see the comments below and scripts/test-background.sh G to I).
 (async()=>{
   const $=id=>document.getElementById(id),invoke=(c,a={})=>window.__TAURI_INTERNALS__.invoke(c,a);
   const report=(k,v)=>{new Image().src=`/__workspace-report?${k}=${encodeURIComponent(v)}`;};
@@ -17,12 +19,25 @@
     const created=await invoke('live_create',{provider:'claude',label:'background Claude',projectDir:`${PROJECT_ROOT}/alpha`});
     const s=await invoke('live_start',{id:created.id});
     await until(async()=>(await output(s)).text.includes('FIXTURE READY'),'fixture output');
-    if(BG_MODE==='background'){
+    const behavior=async()=>(await invoke('app_settings_snapshot')).settings.close_behavior;
+    const saveBackground=async()=>{
       const snap=await invoke('app_settings_snapshot');
       assert(snap.settings.close_behavior==='stop','default close_behavior is stop');
       await invoke('app_settings_save',{expectedRevision:snap.revision,settings:{...snap.settings,close_behavior:'background'}});
-      assert((await invoke('app_settings_snapshot')).settings.close_behavior==='background','background preference saved');
+      assert(await behavior()==='background','background preference saved');
+    };
+    const reset=async()=>{await invoke('app_settings_reset',{expectedRevision:(await invoke('app_settings_snapshot')).revision});assert(await behavior()==='stop','reset to stop');};
+    if(BG_MODE==='background')await saveBackground();
+    // 'reset': saved, then reset through the command; the close must stop and quit.
+    if(BG_MODE==='reset'){await saveBackground();await reset();}
+    // 'import': saved and exported, reset, then imported with settings through the command; the close must hide.
+    if(BG_MODE==='import'){
+      await saveBackground();const file=await invoke('bundle_export');await reset();
+      const r=await invoke('bundle_import',{name:file.name,includeSettings:true});
+      assert(r.settings_applied&&await behavior()==='background','background preference imported');
     }
+    // 'saved': a fresh launch over data where an earlier launch saved "background"; the close must hide.
+    if(BG_MODE==='saved')assert(await behavior()==='background','background preference kept from the earlier launch');
     await until(()=>document.querySelector(`#live-roster [data-session="${s.id}"]`),'roster entry');
     document.querySelector(`#live-roster [data-session="${s.id}"]`).click();
     await until(()=>$('live-identity').textContent.includes(s.id),'session selected');

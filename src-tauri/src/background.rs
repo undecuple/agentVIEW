@@ -9,7 +9,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -237,6 +237,13 @@ static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Test-only counter the e2e page reads to see that "show" arrived.
 #[cfg(feature = "workspace-e2e")]
 pub static SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Test only: bumped after every native close decision, so the e2e hook can hold its locks until the decision is made.
+#[cfg(feature = "workspace-e2e")]
+pub static CLOSE_DECIDED: AtomicUsize = AtomicUsize::new(0);
+/// Test only: which e2e holds are in place right now (1 = workspace store, 2 = session manager). Set and cleared while
+/// the guard is held, so the close can log the holds that were active for its own decision.
+#[cfg(feature = "workspace-e2e")]
+pub static CLOSE_HOLDS: AtomicU8 = AtomicU8::new(0);
 
 pub enum Startup { Exit(i32), Run(Option<UnixListener>) }
 
@@ -334,20 +341,64 @@ pub fn quit(app: &tauri::AppHandle, why: &'static str) {
     });
 }
 
-/// True when the preference says "background" and at least one session is running. Never waits on a lock: when
-/// the preferences or the session manager are busy the answer is no, which is the normal (stop and quit) close.
+/// The "when the window closes" preference, kept in memory so the close decision does not have to read the store. The
+/// store mutex can be held for a while by a write that waits on the disk (the notifier's time log commits every tick); a
+/// close that had to win that lock would otherwise stop the sessions the user chose to keep. Loaded when the app starts
+/// and published by every settings snapshot or write taken under the store lock (save, reset, bundle import, the
+/// Settings page's read). Unknown until one of them succeeds.
+pub struct CloseBehavior(AtomicU8);
+
+const UNKNOWN: u8 = 0;
+const STOP: u8 = 1;
+const BACKGROUND: u8 = 2;
+
+impl Default for CloseBehavior { fn default() -> Self { Self(AtomicU8::new(UNKNOWN)) } }
+
+impl CloseBehavior {
+    /// The saved preference, or unknown when it cannot be read now.
+    pub fn load(store: &Result<std::sync::Mutex<agent_app_workspace::Store>, String>) -> Self {
+        let close = Self::default();
+        if let Some(snap) = store.as_ref().ok().and_then(|m| m.lock().ok()).and_then(|s| s.settings_snapshot().ok()) { close.remember(&snap.settings); }
+        close
+    }
+    /// Call with a snapshot taken under the store lock, while the lock is still held, so snapshots publish in order.
+    pub fn remember(&self, settings: &agent_app_workspace::AppSettings) {
+        self.0.store(if settings.close_behavior == "background" { BACKGROUND } else { STOP }, Ordering::Release);
+    }
+    /// Some(true) for "background", Some(false) for "stop", None while unknown.
+    pub fn get(&self) -> Option<bool> { match self.0.load(Ordering::Acquire) { BACKGROUND => Some(true), STOP => Some(false), _ => None } }
+    /// The preference, reading the store (without waiting for it, as main did) only while it is still unknown.
+    fn get_or_read(&self, store: &Result<std::sync::Mutex<agent_app_workspace::Store>, String>) -> Option<bool> {
+        self.get().or_else(|| {
+            let s = store.as_ref().ok()?.try_lock().ok()?;
+            self.remember(&s.settings_snapshot().ok()?.settings);
+            self.get()
+        })
+    }
+}
+
+/// How long a close waits for a busy session manager to count the live sessions. Runs on the UI thread, so it is short.
+const RUNNING_WAIT: Duration = Duration::from_millis(200);
+
+/// Hide rather than quit unless the preference is known to be "stop" or no session is confirmed to run. An unknown
+/// count (manager still busy after the wait) or an unknown preference hides, so neither ever stops the sessions; a hidden
+/// app with nothing running exits by itself (idle watcher).
+fn close_to_background(background: Option<bool>, alive: impl FnOnce() -> Option<usize>) -> bool {
+    background != Some(false) && alive() != Some(0)
+}
+
+/// True when the preference says "background" (or is unknown) and the sessions are running or cannot be counted right
+/// now. A busy session manager is waited on for at most RUNNING_WAIT. A close already under way (the deferred close of
+/// a stalled start) goes the normal way.
 pub fn wants_background(app: &tauri::AppHandle) -> bool {
     use tauri::Manager;
     // Hiding is only safe when we can be brought back: our socket must still be in place and served.
     let (Some((path, inode)), Some(alive)) = (SOCKET.get(), SERVING.get()) else { return false };
     if !control_ok(path, *inode, alive) { return false; }
-    let background = {
-        let state = app.state::<super::WorkspaceState>();
-        let Ok(store) = state.0.as_ref() else { return false };
-        let Ok(store) = store.try_lock() else { return false };
-        store.settings_snapshot().is_ok_and(|s| s.settings.close_behavior == "background")
-    };
-    background && app.state::<super::live::LiveState>().peek_running().is_some_and(|n| n > 0)
+    let live = app.state::<super::live::LiveState>();
+    if live.is_closing() { return false; }
+    let background = app.state::<CloseBehavior>().get_or_read(&app.state::<super::WorkspaceState>().0);
+    close_to_background(background, || live.peek_alive(RUNNING_WAIT))
 }
 
 /// Hides the window instead of closing it. The app process and its sessions stay.
@@ -444,6 +495,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         dir
+    }
+
+    fn store_with(behavior: &str) -> (tempfile::TempDir, Result<std::sync::Mutex<agent_app_workspace::Store>, String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = agent_app_workspace::Store::open(&dir.path().join("workspace.sqlite3")).map(std::sync::Mutex::new);
+        {
+            let mut s = store.as_ref().unwrap().lock().unwrap();
+            let snap = s.settings_snapshot().unwrap();
+            s.settings_save(snap.revision, agent_app_workspace::AppSettings { close_behavior: behavior.into(), ..snap.settings }).unwrap();
+        }
+        (dir, store)
+    }
+
+    /// The notifier's time-log write holds the store mutex while SQLite commits; a close in that moment must still see
+    /// "background". The preference is read with the store lock held on this thread, so any read through the store would
+    /// miss it (try_lock) or deadlock (lock).
+    #[test]
+    fn close_preference_is_known_while_the_store_is_locked() {
+        let (_dir, store) = store_with("background");
+        let close = CloseBehavior::load(&store);
+        let _held = store.as_ref().unwrap().lock().unwrap();
+        assert!(close_to_background(close.get_or_read(&store), || Some(1)), "background preference ignored while the store is busy");
+    }
+
+    /// A preference that could not be read at start stays unknown, never "stop": a close then hides unless nothing is
+    /// confirmed to run, and the next read that succeeds publishes the saved value.
+    #[test]
+    fn an_unknown_preference_never_stops_running_sessions() {
+        let (_dir, store) = store_with("stop");
+        let close = CloseBehavior::load(&Err("store unavailable at start".into()));
+        assert_eq!(close.get(), None, "a failed startup read is unknown");
+        {
+            let _held = store.as_ref().unwrap().lock().unwrap();
+            let unknown = close.get_or_read(&store);
+            assert_eq!(unknown, None, "a busy store keeps it unknown");
+            assert!(close_to_background(unknown, || Some(1)), "an unknown preference must not stop a running session");
+            assert!(close_to_background(unknown, || None), "nor an unknown count");
+            assert!(!close_to_background(unknown, || Some(0)), "nothing running: a normal close");
+        }
+        assert_eq!(close.get_or_read(&store), Some(false), "a free store is read and published");
+        assert!(!close_to_background(close.get(), || Some(1)), "stop mode stops");
+    }
+
+    /// Background mode stops only on a confirmed zero: a manager that stays busy past the wait (unknown count) hides.
+    #[test]
+    fn background_close_hides_when_the_manager_is_busy() {
+        let live = super::super::live::LiveState::default();
+        let (t, release) = super::super::live::tests::hold(&live, None);
+        assert!(close_to_background(Some(true), || live.peek_alive(Duration::from_millis(50))), "a busy manager must not stop a background close");
+        drop(release); t.join().unwrap();
+        assert!(!close_to_background(Some(true), || live.peek_alive(Duration::from_millis(50))), "nothing running: a normal close");
+        assert!(!close_to_background(Some(false), || None), "stop mode never hides");
     }
 
     #[test]

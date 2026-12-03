@@ -691,6 +691,12 @@ impl SessionManager {
         self.refresh()?;
         Ok(self.running.values().filter(|r| r.child.is_some()).count())
     }
+    /// Sessions whose process is still alive, read without recording exits or writing the database, so a failed metadata
+    /// write never makes a running session look ended. A process that cannot be inspected counts as alive. The close and
+    /// idle decisions use this; the exits are recorded by the next `list`, `running_count` or `shutdown`.
+    pub fn alive_count(&self) -> usize {
+        self.running.values().filter_map(|r| r.child.as_ref()).filter(|c| !sys::exited(c.id()).unwrap_or(false)).count()
+    }
     pub fn stop_all(&mut self) -> Result<usize> {
         let ids: Vec<String> = self.running.iter().filter(|(_, r)| r.child.is_some()).map(|(id, _)| id.clone()).collect();
         for id in &ids {
