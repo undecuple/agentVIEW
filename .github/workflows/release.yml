@@ -54,7 +54,11 @@ jobs:
         run: nix develop --no-write-lock-file --command cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Test source and generated assets
         run: |
-          nix develop --no-write-lock-file --command bash scripts/check-foundation.sh "$RUNNER_TEMP/foundation"
+          # Not under $RUNNER_TEMP, which is inside the runner's work folder: the app's default deny list hides any path with a "work"
+          # folder, so the GUI suites' fixture projects there are refused. /tmp has no denied folder name.
+          foundation=$(mktemp -d /tmp/agent-app-foundation.XXXXXX)
+          echo "Foundation logs: $foundation"
+          nix develop --no-write-lock-file --command bash scripts/check-foundation.sh "$foundation"
           nix develop --no-write-lock-file --command python3 scripts/make-readme-assets.py --check
       - name: Build committed source archive and portable AppImage
         run: |
