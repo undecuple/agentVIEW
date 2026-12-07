@@ -257,8 +257,9 @@ fn following_another_conversation_keeps_the_old_reading_counted_and_shows_only_t
     f.manager.undo_follow(&r.id,&new,&old).unwrap();
     let before=f.manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(before.context_tokens,Some(300_000));assert_eq!(before.totals,short.totals);
     let back=f.refresh();assert_eq!(back.status,"ok");assert_eq!(back.context_tokens,Some(300_000));assert_eq!(back.totals,short.totals);assert_eq!(back.earlier_conversations,1);
-    // Even when the long conversation's log is gone, nothing of either conversation is lost.
-    fs::remove_file(&path).unwrap();let gone=f.refresh();assert_eq!(gone.status,"missing");assert_eq!(gone.totals,short.totals);assert_eq!(gone.context_tokens,Some(300_000));
+    // Even when the long conversation's log is gone, nothing of either conversation is lost. The log is moved aside, not
+    // deleted, so its inode stays in use and the replacement below cannot be given the same inode number by the filesystem.
+    let aside=path.with_extension("aside");fs::rename(&path,&aside).unwrap();let gone=f.refresh();assert_eq!(gone.status,"missing");assert_eq!(gone.totals,short.totals);assert_eq!(gone.context_tokens,Some(300_000));
     // Its log replaced by another file keeps the old identity check (a restored reading kept its device and inode).
     write(&path,&[claude(&r,"other","2026-11-23",1,0,0)]);assert_eq!(f.refresh().status,"source_replaced");
     // Removing the session removes its kept readings too.
