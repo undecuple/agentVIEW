@@ -30,11 +30,18 @@ jobs:
       - name: Validate release identity
         id: metadata
         run: nix develop --no-write-lock-file --command python3 scripts/release.py metadata
-      - name: Restore public crate and portable build caches
+      # Downloaded crates are checked against Cargo.lock, so their cache is safe for every run.
+      - name: Restore public crate cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cargo-home/registry
+          key: ${{ runner.os }}-agentview-crates-${{ hashFiles('Cargo.lock') }}
+      # Build output is not verified by anything, so a tag build compiles from clean: it neither restores nor saves it.
+      - name: Restore portable build cache (not for tag builds)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            .cargo-home/registry
             target
             target-jammy
           key: ${{ runner.os }}-agentview-portable-${{ hashFiles('flake.lock', 'Cargo.lock', 'packaging/Containerfile') }}
