@@ -1,6 +1,6 @@
 [package]
 name = "agent-app"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Read-only viewer for shared docs, gate status and diffs"

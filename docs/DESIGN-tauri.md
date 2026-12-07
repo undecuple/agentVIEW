@@ -4,7 +4,7 @@ This is the original design for the read-only viewer, with its later revisions. 
 
 - The Tauri shell, the AppImage builds and the GUI tests exist. `tauri.conf.json` sets `assetProtocol` to disabled.
 - The workspace window has registered commands, scoped by `src-tauri/capabilities/workspace.json`; see [the command list](code-map/COMMANDS.md). The separate viewer window has no command capability.
-- Regular CI (`.github/workflows/ci.yml`) runs file and history checks, Python tests and `scripts/check-rust.sh` (locked Rust tests and the desktop build). `cargo audit` and `cargo deny` are still proposals.
+- Regular CI (`.github/workflows/ci.yml`) runs file and history checks, Python tests and `scripts/check-rust.sh` (locked Rust library tests, the desktop build and the desktop crate's unit tests). `cargo audit` and `cargo deny` are still proposals.
 - The release workflow (`.github/workflows/release.yml`) runs the foundation checks, including the GUI checks, then builds the source archive and the portable AppImage. The build checks the release binary and copies licence texts into the image. It then smoke-tests the image and writes checksums and provenance.
 - The portable AppImage compiles offline in the Ubuntu 22.04 container with the flake's Rust toolchain and the crates in `.cargo-home`. It is packed with `mksquashfs` and the hash-pinned type2 runtime, unsigned, with a `.sha256` file. The native Nix package (`flake.nix`) is a separate build.
 - The Rust viewer is the one Tauri uses. The Rust parity tests (`core/tests/parity.rs`) and the Python reference suite (`tests/`) are both kept.
@@ -32,7 +32,7 @@ Original status: decided a Tauri AppImage with the server rewritten in Rust and 
 - Redaction: same token-shape regex, applied to text, diffs, gate rows and not-shown refs; `(?i)` applies to the whole pattern as in Python.
 
 ## 4. Configuration file
-- `~/.config/agent-app/allowlist.toml`, edited by the the maintainer only. `AGENT_APP_CONFIG` exists in debug builds only and is compiled out of release builds. `gate_file` lives here too.
+- `~/.config/agent-app/allowlist.toml`, edited by the maintainer only. `AGENT_APP_CONFIG` exists in debug builds only and is compiled out of release builds. `gate_file` lives here too.
 - Built-in default deny list (work, game, library, build, .config, .ssh, .gnupg, .env, credentials, token, key and certificate extensions, console and disc formats). The file can only add to it. (The Python viewer had this fail-open flaw, verified: a missing `deny_names` gave an empty list. It is now fixed there too, with tests.)
 - Relative allow entries are refused (Python: fixed). `~` expands only to `$HOME`.
 - The config file is opened with `O_NOFOLLOW`, `fstat`: owner is the effective uid, no group or other write bit, same checks on its parent directory. Failing any of them: error page, nothing readable, no fallback. Missing: page saying so, nothing readable. Malformed: error page. Empty list: reads nothing. TEST each. (Original design. Today the TOML is optional: when it is missing, the viewer uses the folders shared from the Documents page. A malformed or unsafe TOML is reported with a warning, and the shared folders still apply.)

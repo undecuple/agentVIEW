@@ -8,8 +8,12 @@ and [usage source contracts](USAGE.md).
 
 Settings cover app appearance, what closing the window does (stop sessions and quit by default, or keep running sessions in the background; see [live sessions](LIVE-SESSIONS.md)), an export/import bundle of preferences and notes, startup page (the Board by default; a saved choice such as Overview is kept; a saved page that was taken out of the app, such as Agents, Git or Pre-PR review, opens the Board when it is read, from the stored preferences or a bundle)/preferred provider, remembered
 session filters, terminal font/blink/bounded in-memory scrollback,
-usage defaults/optional visible-page refresh, and editable/reorderable quick
-presets. Defaults never start, resume, authenticate or configure a provider.
+usage defaults/optional visible-page refresh, editable/reorderable quick
+presets, following inspected Claude Code and Codex updates (on by default) and
+resuming sessions when the app starts (off by default). Defaults never start,
+resume, authenticate or configure a provider. The last CLI inspection per
+provider is remembered in the sessions store, not in these preferences; the
+Forget button deletes it.
 Native provider models, permissions, login and global instruction files stay
 outside this preference schema.
 
@@ -23,7 +27,8 @@ JSON keys cannot conceal a newer format. Recovery never resets project/session
 or conversation records.
 
 Appearance and terminal changes apply after Save. Startup page/provider defaults
-take effect predictably without a CLI launch. Usage refresh is manual by default;
+take effect predictably without a CLI launch. Only the separate opt-in "Resume
+sessions when the app starts" launches sessions at startup. Usage refresh is manual by default;
 opt-in intervals are 60/300/900 seconds and run only while Usage is visible and
 the window is focused. There is no background system schedule. Preset buttons
 always paste without Enter; adding a preset does not grant tool permissions.

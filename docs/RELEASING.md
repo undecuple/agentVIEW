@@ -44,7 +44,6 @@ is created just by adding or merging this workflow.
 AppImages are unsigned and need host WebKitGTK 4.1, GTK 3 and glibc 2.34 or newer.
 Release smoke tests use extract-and-run under X11. A separate, isolated native
 Wayland check runs in the Niri harness; its past results are in the
-[Niri guide](NIRI.md). FUSE is not covered by either. The preview
-simulated agents are opt-in. Dependency audit/deny remain separate unfinished
+[Niri guide](NIRI.md). FUSE is not covered by either. Dependency audit/deny remain separate unfinished
 checks. `scripts/release.py` has adversarial tests for tag validation, main
 ancestry, manual-run refusal, checksum/provenance tampering and release reuse.

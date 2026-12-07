@@ -12,6 +12,8 @@ The Usage view covers registered app-managed Claude Code and Codex sessions.
 Coordinator labels come from those live records, not the simulated hierarchy.
 Opening the view reads saved SQLite measurements. **Refresh local usage** reads
 matching native session records without launching a CLI or sending a model turn.
+An optional timed refresh (every 60, 300 or 900 seconds; manual by default)
+runs only while the page is shown and the window is focused.
 Provider home paths come from the native process environment; web content cannot
 choose an arbitrary source path. No global settings or login files are changed.
 
@@ -70,10 +72,10 @@ query billing endpoints.
 
 The Claude adapter reads an exact project/session JSONL file. Its supported
 counter subset is ordinary input, cache reads and cache writes, deduplicated by
-message identity. A message belongs to the UTC day of its first numeric record.
+message identity, plus output: the largest output value logged for each message. A message belongs to the UTC day of its first numeric record.
 Later coherent revisions update its counts; conflicting cache distributions are
-rejected. Ignored lower/equal replays cannot freshen the retained measurement time. **Claude output and total remain Unavailable**: a reliable final
-output contract for this internal transcript format has not been established.
+rejected. Ignored lower/equal replays cannot freshen the retained measurement time. **Claude output and total are lower bounds**, shown as "at least" (≥): a reliable final
+output contract for this internal transcript format has not been established, and Claude Code can log less output than it used. A missing counter is still Unavailable.
 The [SDK cost guide](https://platform.claude.com/docs/en/agent-sdk/cost-tracking)
 warns that per-step output values can be placeholders; this is not proof that
 every on-disk transcript has that behavior, so no broader claim is made.
@@ -98,8 +100,11 @@ between chunks. Linux `openat2` refuses symlinks/escapes; no unsafe fallback is 
 Source replacement, shrinkage, counter decreases and identity mismatch retain
 historical readings rather than silently rebasing a conversation.
 
-Native `/clear`, `/new` or forks that create a different conversation inside the
-terminal are not automatically adopted: accounting follows the saved native ID.
+Accounting follows the saved native ID. When a Claude session continues a
+different conversation of the same project folder inside the terminal, the app
+switches the saved ID itself only while the session runs and the newer
+conversation is unambiguous. Otherwise it offers the newer conversation for the
+person to pick. Codex usage stays with the rollout bound at bootstrap.
 A reading is kept with the native ID it measured. When the saved ID changes (a
 follow or its undo), the next refresh moves the old conversation's reading to a
 history table keyed by session and conversation, and reads the newly saved
