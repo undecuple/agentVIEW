@@ -5,7 +5,8 @@
   const report=(k,v)=>{new Image().src=`/__workspace-report?${k}=${encodeURIComponent(v)}`;};
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function until(fn,label){for(let i=0;i<200;i++){if(await fn())return;await sleep(100);}throw Error(`timeout ${label}`);}
-  const visible=e=>{const s=getComputedStyle(e);if(s.visibility==='hidden'||s.display==='none'||+s.opacity===0)return false;for(let p=e;p;p=p.parentElement)if(p.hidden||getComputedStyle(p).display==='none')return false;return true;};
+  // Screen-reader-only text (.sr-only) is clipped to one pixel on purpose and is not part of the visible layout.
+  const visible=e=>{if(e.closest('.sr-only'))return false;const s=getComputedStyle(e);if(s.visibility==='hidden'||s.display==='none'||+s.opacity===0)return false;for(let p=e;p;p=p.parentElement)if(p.hidden||getComputedStyle(p).display==='none')return false;return true;};
   // One frame level: a bordered box (all four sides, at least 120x40, not a control) inside another one is a nested frame.
   // A dialog or a positioned layer (drop-down, menu) starts a new level.
   const layer=e=>{const s=getComputedStyle(e);return e.tagName==='DIALOG'||s.position==='fixed'||s.position==='absolute';};
@@ -54,9 +55,10 @@
     const frames=nestedFrames();frames.forEach(f=>framesSeen.add(f));
     return {hits,clipped,frames,scrollX:document.documentElement.scrollWidth>window.innerWidth+1};
   }
-  const out=[];
+  const out=[];const findings=[];
   async function check(view,scale){
     await sleep(400);const r=audit();
+    if(r.hits.length||r.clipped.length||r.scrollX)findings.push(`${view}@${scale}% overlaps=${r.hits.length} clipped=${r.clipped.length} hscroll=${r.scrollX}`);
     report('audit',`${view}@${scale}% w=${innerWidth} overlaps=${r.hits.length} clipped=${r.clipped.length} frames=${r.frames.length} hscroll=${r.scrollX} ${r.frames.slice(0,3).join(' ;; ')} ${r.hits.slice(0,6).join(' ;; ')} ${[...new Set(r.clipped)].slice(0,5).join(' ;; ')}`);
     return r;
   }
@@ -74,8 +76,11 @@
     const long='/home/user/projects/a-very-long-project-directory-name/with/many/nested/folders/and-a-long-final-name';
     const roster=$('live-roster');
     if(roster&&!roster.querySelector('[data-stress]')){for(const l of ['Example long-named coordinator with a long label','demo','example-coord']){
-      const b=document.createElement('button');b.type='button';b.className='live-session';b.dataset.stress='1';
-      const n=document.createElement('strong');n.textContent=l;const s=document.createElement('small');s.textContent='Claude Code · Coordinator · running';b.append(n,s);roster.append(b);}}
+      // The same markup live.js draws for a roster row: state dot, name, state word.
+      const b=document.createElement('button');b.type='button';b.className='live-session';b.dataset.stress='1';b.title=`${l} · Claude Code · running`;
+      const d=document.createElement('span');d.className='dot running';d.setAttribute('aria-hidden','true');
+      const n=document.createElement('span');n.className='live-row-name';n.textContent=l;const s=document.createElement('span');s.className='live-row-state';s.textContent='running';
+      b.append(d,n,s);roster.append(b);}}
     if($('live-project')){$('live-project').textContent=long;$('live-name').textContent='Claude Code · Example long-named coordinator with a long label';
       $('live-identity').textContent=`${long} · App 0123456789abcdef0123456789abcdef · Provider 0123456789abcdef0123456789abcdef-0123 · 2.1.99 (Claude Code) · /nix/store/abcdefghijklmnopqrstuvwxyz0123456789-claude/bin/claude`;}
     for(const id of ['usage-agents','usage-days']){const tb=$(id);if(tb&&!tb.querySelector('[data-stress]')){
@@ -121,6 +126,8 @@
       }
     }
     if(framesSeen.size)throw new Error('nested frames: '+[...framesSeen].slice(0,6).join(' ;; '));
+    // Overlapping text, clipped text and a horizontal page scroll fail the run; the audit lines above say where.
+    if(findings.length)throw new Error(`${findings.length} view(s) with layout findings: `+findings.slice(0,6).join(' ;; '));
     report('result','pass');
   }catch(e){report('result',`fail ${e.message}`);}
 })();
