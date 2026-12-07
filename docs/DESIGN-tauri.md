@@ -69,7 +69,7 @@ Measured on this machine (NixOS, Tauri 2.12.6 pinned with `=`, tauri-build 2.7.5
 - D9/D10: hardlinks are refused (`st_nlink > 1`) and tested. The AppImage declares the host `libwebkit2gtk-4.1` and GTK 3 requirement in its README and start-up message; it is not fully standalone.
 
 ## Revision 4 (2026-11-16)
-- A7: `compile_error!` stops the `e2e` feature in any build without debug assertions; `scripts/check-release-binary.sh` checks the release binary for `AGENT_APP_CONFIG`, `__e2e` and `__report`.
+- A7: `compile_error!` stops the `e2e` feature in any build without debug assertions; `scripts/check-release-binary.sh` fails the release binary on any `AGENT_APP_TEST_*` variable, any `__workspace-*`, `__e2e*` or `__report*` endpoint, and `AGENT_APP_CONFIG` or `AGENT_APP_DATA_DIR`, matched by prefix so new test hooks are covered.
 - A12: `scripts/e2e.sh` now has pipefail, checks the app's exit status, asserts `__TAURI_INTERNALS__` is an object, `__TAURI__` is undefined, `invoke` rejected, each new-window denial separately (the link and `window.open` to https use different URLs), the navigation block, and that Sec-Fetch-Site is absent (it fails if that changes). It uses the flake's tools, not the floating registry. It runs the debug build. At this revision it was not in CI; today the release workflow runs it through `scripts/check-foundation.sh`.
 - A5: `on_navigation` also requires no password. A8: a relative config path is refused. A10: a failed response build becomes a 500. A3: CSP gains `frame-ancestors 'none'`, `form-action 'none'`, `base-uri 'none'` in the Rust core, the Tauri config and the Python viewer.
 - Not changed: the diff timeout is not proven to fire by a test; two time-bound tests keep loose limits.
