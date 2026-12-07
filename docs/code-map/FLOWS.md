@@ -1,6 +1,6 @@
 # Runtime flows
 
-Sequence diagrams of the main paths. "Shell" is `src-tauri`. Every command first checks that the caller is the workspace window (see [COMMANDS.md](COMMANDS.md)).
+Sequence diagrams of the main paths. "Shell" is `src-tauri`. Every command is scoped by the workspace capability and checks that the caller is the workspace window, directly or through a helper (see [COMMANDS.md](COMMANDS.md)).
 
 ## 1. App start
 
@@ -10,14 +10,15 @@ sequenceDiagram
   participant C as core::Config
   participant S as workspace::Store
   participant W as workspace window
-  M->>C: load allow-list (empty list and a banner on error)
+  M->>C: load allowlist.toml if present (a missing file is normal, a broken one gives a note), shares from Documents are added on each read
   M->>S: Store::open(data dir / workspace.sqlite3)
   Note over S: immediate transaction, refuse newer schema,<br/>seed roster, create settings, reviews and notes tables
   M->>M: manage(LiveState::default()), no session manager yet
   M->>M: register commands and the workspace and viewer schemes
   M->>W: build window at workspace://localhost/ (new windows denied, navigation restricted)
   W->>M: prefs.js calls app_settings_snapshot
-  W->>W: AppNav.navigate(default page; agents falls back to sessions)
+  W->>W: AppNav.navigate(saved default page, Board by default, a removed page opens the Board)
+  W->>W: welcome.js: no session, shared folder or note yet, and not seen before: show Welcome once
 ```
 
 A store error is kept in state and reported to the UI; it does not abort startup. The document window is not created at start: `workspace_open_docs` builds it on demand.
@@ -32,10 +33,10 @@ sequenceDiagram
   participant P as CLI in a pty
   UI->>L: live_probe(provider)
   L->>SM: version and help checks, configure_provider
-  UI->>L: live_create(provider, label, folder)
+  UI->>L: live_create(provider, label, project_dir)
   L->>SM: create_for (limit 64 sessions)
   UI->>L: live_start(id)
-  SM->>SM: checks: limits (2 running), executable identity, recipe, folder
+  SM->>SM: checks: limits (30 running), executable identity, recipe, folder
   SM->>P: spawn in a pty (Claude: --session-id or --resume; Codex: resume --no-daemon)
   loop poll 120 ms, backing off to 1 s when idle, paused when hidden
     UI->>L: live_read(id, generation, offset)
@@ -43,11 +44,11 @@ sequenceDiagram
     SM-->>UI: base64 bytes, next_offset, truncated, running
   end
   UI->>L: live_write / live_resize
-  UI->>L: live_stop(id)
+  UI->>L: live_stop(id, generation)
   SM->>P: SIGTERM to the group, then SIGKILL after 250 ms
 ```
 
-When a child exits, `refresh()` records the exit status (`exit N` or `signal N`) and marks the session `exited`. Starting again clears it. Closing the workspace window sets `closing`, stops all children and ends sessions as `stopped` (Codex sessions mid-bootstrap become `bootstrap_unknown`).
+When a child exits, `refresh()` records the exit status (`exit N` or `signal N`) and marks the session `exited`. Starting again clears it. When the close preference is background, a session runs (or the count cannot be read in time) and the control socket is still served, closing the workspace window only hides it and the sessions keep running. Otherwise closing the workspace window sets `closing`, stops all children and ends sessions as `stopped` (Codex sessions mid-bootstrap become `bootstrap_unknown`).
 
 ## 3. Usage refresh
 
@@ -61,7 +62,7 @@ sequenceDiagram
   L->>L: ensure main manager exists (migrations and lease)
   L->>UV: refresh_usage(roots)
   loop each registered session
-    UV->>F: open by derived path, check owner, mode, links
+    UV->>F: open the record (Claude: transcript found by project folder and saved ID, Codex: saved rollout binding), check owner, mode, links
     UV->>UV: compare identity with last reading; parse counters
     UV->>UV: upsert usage_readings (status, totals, daily)
   end
@@ -146,10 +147,12 @@ sequenceDiagram
   participant L as live.rs
   SM->>SM: running and launching sessions become interrupted
   UI->>L: live_snapshot
-  UI->>UI: Resume panel lists the interrupted sessions (nothing started)
+  UI->>UI: Resume panel lists interrupted sessions, and stopped or exited ones with a saved ID (nothing started)
   UI->>L: live_start(id) after a click (Resume all needs a second click)
-  L->>SM: start: exact saved ID, claude --resume or codex resume, own folder
+  L->>SM: start_with: exact saved ID, claude --resume or codex resume, own folder
   L->>L: remember the start time for "Changes in this project"
 ```
 
-No input is replayed. The same checks as the Start button apply (CLI inspected, saved ID present), and `SessionManager::start` repeats them.
+No input is replayed. The same checks as the Start button apply (CLI inspected, saved ID present), and `SessionManager::start_with` repeats them. With "Follow Claude Code and Codex updates" on, `start_with` may switch the saved record to a newer inspected CLI program when the launch recipe is the same; the saved conversation is kept.
+
+With "Resume sessions when the app starts" on, the first page load of an app start resumes on its own: only when no session is running yet, and only interrupted sessions and sessions stopped by closing the app with a saved ID.

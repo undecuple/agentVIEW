@@ -1,4 +1,4 @@
-> Evidence figures here are snapshots (current command count: 40). Added since: Remote Control toggle and session names for Claude sessions, stop-all, kept exit status with an interrupted/ended banner, base64 terminal reads, hidden-window-aware polling, and a separate usage connection. See the [code map](code-map/README.md).
+> Evidence figures here are snapshots; for the current command list see [COMMANDS.md](code-map/COMMANDS.md). Added since: Remote Control toggle and session names for Claude sessions, stop-all, kept exit status with an interrupted/ended banner, base64 terminal reads, hidden-window-aware polling, and a separate usage connection. See the [code map](code-map/README.md).
 
 # Live Claude session milestone
 
@@ -42,7 +42,7 @@ login/account prompts. No model/effort flags or permission bypasses are injected
 
 ## Keeping sessions running in the background
 
-Setting "When I close the window" (Settings, Workspace) has two choices.
+Setting "When I close the window" (Settings › General › Workspace) has two choices.
 
 - **Stop my sessions and quit** (default): closing the window stops every session and
   exits, as always.
@@ -136,7 +136,8 @@ hashes are in ui/vendor/manifest.json, with MIT license texts under licenses/ter
 No runtime CDN, terminal link opener, OSC clipboard access or HTML injection is
 used. Inline styles are allowed for the terminal renderer; scripts remain local.
 
-To use the real CLI: open Live Claude, inspect the installed executable/version,
+To use the real CLI: open Sessions, open the + New session drawer, choose Claude Code and
+press Inspect Claude Code CLI to check the installed executable/version,
 register an absolute project directory, then start explicitly. Follow native
 login/trust/permission prompts in the terminal. Stop before leaving work you
 cannot interrupt. Resume after reopening uses the saved UUID, never --continue;
@@ -161,8 +162,9 @@ Targeted synthetic GUI checks cover 640-pixel restart/input and native Niri
 55%/full columns at 100%, 125%, 150% and 200% scale, including actual child PTY
 geometry and nonzero/fully-visible terminal assertions after every resize.
 See [the Niri runner](NIRI.md#live-terminal-resizing). Authenticated Claude testing
-is still deferred. This follow-up does not add Codex, a resource monitor or a
-custom title bar; those requests remain separate wishlist items.
+is still deferred. This follow-up did not add Codex, a resource monitor or a
+custom title bar. Codex sessions came later; see
+[shared Claude/Codex sessions](SHARED-SESSIONS.md).
 
 ## Terminal-first layout
 

@@ -21,7 +21,7 @@ A Board of who needs you, and the terminals of your own Claude Code and Codex se
 </p>
 
 agentVIEW is a Tauri 2 desktop app with a Rust core. The **Board** lists each session on one line with its status, so you can see which one needs you.
-The Board opens by default. **Sessions** holds your own Claude Code and Codex terminals, started explicitly. Authenticated native-TUI conversation recovery is awaiting live verification; see [session status and limits](docs/SHARED-SESSIONS.md). The dark theme is Molokai-inspired with soft pink text and the light theme is Cyberdream Light; the usage previews may show an earlier look. Previews (synthetic data): [Sessions](docs/agentview-preview.png), [Notes](docs/agentview-notes.png), [Settings](docs/agentview-settings.png), [live-session test capture](docs/agentview-live-preview.png) and [usage](docs/agentview-usage-preview.png).
+The Board opens by default. A fresh profile with no session, shared folder or note shows a skippable Welcome page first. **Sessions** holds your own Claude Code and Codex terminals, started explicitly. Authenticated native-TUI conversation recovery is awaiting live verification; see [session status and limits](docs/SHARED-SESSIONS.md). Terminal Dark is Molokai-inspired, with neutral text and a soft pink accent; Terminal Light uses a rose accent. The usage previews may show an earlier look. Previews (synthetic data): [Sessions](docs/agentview-preview.png), [Notes](docs/agentview-notes.png), [Settings](docs/agentview-settings.png), [live-session test capture](docs/agentview-live-preview.png) and [usage](docs/agentview-usage-preview.png).
 
 The **Settings** page controls Terminal Dark, Terminal Light, PaperColor Light/Dark and System appearance, scale/density, startup defaults, terminal preferences, visible-page usage refresh, coordinator prompt presets, and an export/import bundle of preferences and notes. Preferences stay local; provider login/models/permissions remain native. See [settings and recovery](docs/SETTINGS.md).
 
@@ -32,7 +32,7 @@ Full instructions, including a NixOS section, are in the [install guide](docs/IN
 1. **Get the source.** Clone this repository, then enter its directory.
 2. **Enter the pinned environment.** Run `nix develop`; the committed flake lock selects the toolchain and libraries.
 3. **Start the app.** Run `CARGO_HOME="$PWD/.cargo-home" cargo run --locked -p agent-app`.
-4. **Open Sessions.** Select Claude Code or Codex, inspect the installed CLI, register an absolute project directory, review its resolved path/version, then start explicitly. Use native terminal prompts to log in or approve work. Closing the workspace stops owned processes (unless Settings says "Keep running sessions in the background": then closing only hides the window and launching agentVIEW again, or running the AppImage / `agentview` launcher with `--quit`, brings it back or stops everything); reopening after a stop requires an explicit exact-ID resume.
+4. **Open Sessions.** Select Claude Code or Codex, inspect the installed CLI, register an absolute project directory, review its resolved path/version, then start explicitly. Use native terminal prompts to log in or approve work. Closing the workspace stops owned processes (unless Settings says "Keep running sessions in the background": then closing only hides the window and launching agentVIEW again, or running the AppImage / `agentview` launcher with `--quit`, brings it back or stops everything). Reopening after a stop needs an explicit exact-ID resume, unless you turn on "Resume sessions when the app starts" in Settings (off by default).
 
 <p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/divider-light.svg"><img src="assets/divider.svg" width="1280" alt=""></picture></p>
 
@@ -45,7 +45,7 @@ Tested locally on Linux with WebKitGTK and a private X display:
 | Board | The home page: one row per session with its state as a word (needs you, stuck, working, idle, stopped), idle time and last line; `n` moves to the next session that needs you |
 | Overview | All registered sessions: state, terminal data flow, token totals from local records, latest Claude tool name, an attention queue and stop-all. Sub-agents and network bandwidth are not observable and are not shown |
 | Flow | What each session's subagents are doing (from Claude Code's own session folders, no hook): one line per subagent with state, type and short redacted description, model ("inherits main model" flagged when it runs on the main session's model), tokens and time, under a per-session token total; Files accessed and Tasks cards; no approval state |
-| Webhooks | Up to five private https destinations, each choosing which events to send ("may be waiting for you" after 10 quiet minutes, stopped with an error, finished); the address is never shown again |
+| Webhooks | Up to five private https destinations, each choosing which events to send ("may be waiting for you" after 10 quiet minutes, stopped with an error, finished, an agent is waiting for you, plan usage reached the alert level); the address is never shown again |
 | Backup | Copies the app's exports folder to an rclone remote you already set up, dry run first, add-only |
 | Claude hook | Optional: paste one hook into your own Claude settings so the app can tell you exactly when Claude is waiting for a permission decision; the app only reads the signal file and never approves anything |
 | Claude settings | Read-only tabs on the Claude config page: an Integration checklist (installed / partial / not installed per hook, copy-only snippets) with an agent brief built from what is on, permission rules, hooks, env names (no values), skills, commands and agents |
@@ -54,11 +54,11 @@ Tested locally on Linux with WebKitGTK and a private X display:
 | Claude config | Read-only, redacted view of Claude Code's state file (folders, trust flags, MCP server names); never shows secrets and never writes |
 | Bundles | Export and import preferences and notes through the app's private exports folder |
 | Documents | Read notes and docs from folders you share, in the app; read-only, keys and tokens never shown |
-| Usage | Numeric counters read from local provider session records. Claude input and cache counts and Codex counts are measured; Claude output and total are unavailable. Missing values stay unavailable, never zero |
-| Live sessions | Two app-owned Claude/Codex PTYs, separate provider IDs, explicit exact-ID resume and native login/approval UI; authenticated terminal recovery deferred |
+| Usage | Numeric counters read from local provider session records. Claude input and cache counts and Codex counts are measured; Claude output and total are shown as "at least" (≥) figures, because Claude Code can log less output than it used. Missing values stay unavailable, never zero |
+| Live sessions | App-owned Claude/Codex PTYs (up to 30 running and 64 registered sessions), separate provider IDs, explicit exact-ID resume and native login/approval UI; authenticated terminal recovery deferred |
 | Coordinator prompts | Inbox/status/handoff presets and custom text paste into the selected terminal without Enter |
 | Source and AppImage | Local source archives and unsigned Linux AppImage previews; no GitHub Release yet |
-| CI | Locked Rust library tests, desktop compilation, Python tests and repository checks |
+| CI | Locked Rust library tests, desktop compilation, desktop-crate unit tests, Python tests and repository checks |
 
 GUI checks exercise the Board, Sessions, Overview, Flow, Notes, Claude config and Settings pages, restart, layout at several scales and the document-window command boundary. `check-foundation.sh` runs the foundation set; run `scripts/test-notes.sh`, `test-claude-config.sh` and `test-overlap.sh` when you change those pages. The Python tests run with `python3 -I -m unittest discover -s tests`. See the [code map](docs/code-map/README.md) for which command fits which change.
 AppImage smoke checks passed in Ubuntu 22.04 containers, with a negative control that rejects a process which exits immediately.
@@ -72,9 +72,9 @@ The documented fix is in `glib` 0.20 or later and needs compatible Tauri/GTK dep
 
 ## What goes online
 
-The **Token usage** view stores numeric measurements in SQLite and reads matching app-managed session records when you click **Refresh local usage**, and on the optional automatic interval while the Usage page or the Board is shown (on the Board never more often than every 5 minutes, for its Context column). It includes provider/session breakdowns and UTC daily reported subtotals. Claude input/cache counters are supported; Claude output/total remain unavailable until a reliable final-output source is established. New Codex sessions bind their exact rollout source; older records without that binding remain unavailable. A plan pool bar shows the 7-day (and 5-hour) plan usage as Claude Code last reported it to its status line, with its age and marks at 85 and 90 %; each session shows its context at the last measured reply. Monetary spend is unavailable. See [sources, bounds and verification](docs/USAGE.md).
+The **Token usage** view stores numeric measurements in SQLite and reads matching app-managed session records when you click **Refresh local usage**, and on the optional automatic interval while the Usage page or the Board is shown (on the Board never more often than every 5 minutes, for its Context column). It includes provider/session breakdowns and UTC daily reported subtotals. Claude input/cache counters are supported. Claude output/total are lower bounds, shown with "≥", because Claude Code can log less output than it used. New Codex sessions bind their exact rollout source; older records without that binding remain unavailable. A plan pool bar shows the 7-day (and 5-hour) plan usage as Claude Code last reported it to its status line, with its age and marks at 85 and 90 %; each session shows its context at the last measured reply. Monetary spend is unavailable. See [sources, bounds and verification](docs/USAGE.md).
 
-The app has no network listener or app telemetry upload. Explicitly launched Claude Code and Codex use their native network, login, settings and tools; typing a prompt may incur the usage/billing configured in that CLI.
+The app has no network listener or app telemetry upload. It sends data out only when you set it up: messages to the https webhooks you saved, and rclone backups you start. Explicitly launched Claude Code and Codex use their native network, login, settings and tools; typing a prompt may incur the usage/billing configured in that CLI.
 The older document viewer window blocks external navigation and new windows.
 Building may fetch pinned Nix inputs, locked crates, container packages and the hash-checked AppImage runtime.
 The badge images on this README are loaded by GitHub and Shields.io, outside the desktop app.
@@ -84,7 +84,7 @@ The badge images on this README are loaded by GitHub and Shields.io, outside the
 - Preferences, notes and the earlier demo's agents and conversations (kept, no longer shown): `$XDG_DATA_HOME/agent-app/workspace.sqlite3`, falling back to `~/.local/share/agent-app/workspace.sqlite3`.
 - Live launch metadata: a separate `sessions/sessions.sqlite3` under the same app data directory. Terminal output remains in bounded memory; provider conversation storage is managed by each native CLI.
 - The app's data directory must be owned by you and private (mode `700`). It is separate from allow-listed documents.
-- Viewer configuration: `~/.config/agent-app/allowlist.toml`. Use [the example](allowlist.example.toml); both the file and its directory must be owned by you and not group/other writable.
+- Shared documents: folders and files you share on the Documents page are listed in `docs-shared.json` in the app data directory. An optional `~/.config/agent-app/allowlist.toml` can add entries and deny names. Use [the example](allowlist.example.toml); both the file and its directory must be owned by you and not group/other writable.
 - The app does not store provider credentials. Pattern redaction is best effort; keep secrets out of allow-listed files and conversations.
 
 <p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/divider-light.svg"><img src="assets/divider.svg" width="1280" alt=""></picture></p>
@@ -122,15 +122,16 @@ nix develop --command bash scripts/check-foundation.sh
 The helper saves full logs and desktop screenshots in a fresh temporary directory and prints a short summary.
 It uses synthetic data on a private X display. See [the implementation and validation notes](docs/FOUNDATION.md).
 
-Build artifacts from a clean committed tree:
+Build artifacts from a clean committed tree. The AppImage compile runs offline, so a fresh clone first fetches the locked crates:
 
 ```sh
+CARGO_HOME="$PWD/.cargo-home" nix develop --command cargo fetch --locked --target x86_64-unknown-linux-gnu
 nix develop --command bash scripts/package-source.sh
 nix develop --command bash scripts/build-appimage.sh
 nix develop --command bash scripts/test-appimage.sh
 ```
 
-Outputs and SHA-256 files go into ignored `dist-appimage/`; previous outputs are preserved.
+Outputs and SHA-256 files go into ignored `dist-appimage/`. File names include the source commit, so builds of other commits are kept; rebuilding the same commit replaces its files.
 On rootless Podman hosts without subordinate UID mappings, set `AGENT_APP_CONTAINER_USERNS=host` for the AppImage build and test commands.
 This uses the existing rootless namespace; it does not grant host root privileges.
 
@@ -165,12 +166,12 @@ Developed with AI agent assistance under the maintainer's direction. Changes are
 ## Roadmap
 
 Next: verify authenticated native-TUI recovery, then durable jobs and revision-aware document reviews. Native Claude settings/approvals remain authoritative.
-Live token telemetry needs separate provider adapters; unknown values will remain explicit until supported data exists.
+Local Claude/Codex token counters and exact-ID resume are implemented. Attaching to external sessions, live provider verification and a metrics export are separate work; unknown values stay explicit.
 The project's wish list includes a Web UI and a possible Android client reaching PC-hosted sessions over NetBird. Those clients and any listener are future work.
 The [sandbox/activity proposal](docs/SANDBOX-ACTIVITY-DESIGN.md) covers Bubblewrap inspection, blocked actions, approval/recovery controls and when PostgreSQL would become useful.
 Instructions & Skills will include a [central onboarding document](docs/CENTRAL-ONBOARDING-DESIGN.md) for shared global rules, linked by Codex and Claude with approved, versioned edits.
 The [database design](docs/DATABASES-DESIGN.md) covers SQLite operational state, optional DuckDB analytics and scoped project database access for coordinators.
-The [integration plan](docs/INTEGRATIONS.md) covers real CLI resume/attach, Prometheus/Grafana and install-aware tool update reminders.
+The [integration plan](docs/INTEGRATIONS.md) covers attaching to external sessions, Prometheus/Grafana and install-aware tool update reminders.
 The [credential-management design](docs/VAULT-DESIGN.md) adds a planned vault and explicit project/coordinator/subagent access grants for SSH identities and API tokens.
 
 ## Related projects

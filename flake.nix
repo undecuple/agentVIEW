@@ -14,7 +14,8 @@
       default = self.packages.${system}.agentview;
       agentview = pkgs.rustPlatform.buildRustPackage {
         pname = "agentview";
-        version = "0.1.0";
+        # One version for the whole app: the Nix package reads it from the desktop crate, like release.py does.
+        version = (builtins.fromTOML (builtins.readFile ./src-tauri/Cargo.toml)).package.version;
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./core ./sessions ./workspace ./src-tauri ./ui ./dist ./packaging/agent-app.desktop ];

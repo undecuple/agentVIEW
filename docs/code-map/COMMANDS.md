@@ -12,7 +12,7 @@ There are **77 commands**. Five lists must agree, and the GUI test checks the la
 
 ## Adding a command
 
-1. Write the `#[tauri::command]` function and start it with `authorized(&window)?` (or use `with_store`, `manager` or `usage_view`, which call it first).
+1. Write the `#[tauri::command]` function and start it with `authorized(&window)?` (or use `with_store`, `manager`, `usage_view` or `session_dir`, which call it first).
 2. Register it in `generate_handler!` in `main.rs`.
 3. Add its name to `build.rs`.
 4. Add `allow-<name>` (dashes) to `capabilities/workspace.json`.
@@ -22,11 +22,11 @@ Then rebuild with `--features workspace-e2e` (the test JavaScript is embedded at
 
 ## The window rule
 
-`authorized()` (in `main.rs`) calls `agent_app_workspace::trusted_window(label, url)`, which is true only for label `workspace` and URL `workspace://localhost/`. `with_store` runs `authorized` and then locks the workspace `Store`. `live.rs` has two helpers that also authorize first: `manager()` (the session manager) and `usage_view()` (a second connection for usage).
+`authorized()` (in `main.rs`) calls `agent_app_workspace::trusted_window(label, url)`, which is true only for label `workspace` and URL `workspace://localhost/`. `with_store` runs `authorized` and then locks the workspace `Store`. `live.rs` has two helpers that also authorize first: `manager()` (the session manager) and `usage_view()` (a second connection for usage). `session_dir()` looks up a session's folder through `manager()`. Every command is also scoped by the workspace capability.
 
 ## The 77 commands
 
-Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager()`, **U** = `usage_view()`.
+Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager()` (directly or through `session_dir()`), **U** = `usage_view()`.
 
 | Group | Command | File | Gate | What it touches |
 |---|---|---|---|---|
@@ -36,18 +36,18 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Sessions | `live_forget_tool` | live.rs | A, M | deletes the remembered inspection for one provider; this run stops using a restored copy |
 | | `live_snapshot` | live.rs | M | lists sessions |
 | | `live_follow_check` | live.rs | M | which conversation each Claude session really continues; reads the project's transcript folder (names, times, cwd/sessionId of 64 KiB per candidate) at most every 30 s per session; switches only an unambiguous running session |
-| | `live_use_conversation` | live.rs | M | the person picks a newer conversation of the same folder; re-checked, switched and recorded; nothing started |
+| | `live_use_conversation` | live.rs | M | the person picks a newer conversation of the same folder; re-checked, switched and recorded; with `undo`, goes back to the conversation saved before the latest follow and records that; nothing started |
 | | `live_create` | live.rs | A, M | registers a session in a project folder |
 | | `live_set_remote` | live.rs | M | Remote Control flag (Claude) |
 | | `live_rename` | live.rs | M | session label |
 | | `live_remove` | live.rs | M | forget a registered project (app record only; refused while running) |
-| | `docs_list` | docshare.rs | | shared folders and files, the files they list, the fixed deny names |
-| | `docs_check` | docshare.rs | | resolve a typed path and say what would be shared; writes nothing |
+| | `docs_list` | docshare.rs | A | shared folders and files, the files they list, the fixed deny names |
+| | `docs_check` | docshare.rs | A | resolve a typed path and say what would be shared; writes nothing |
 | | `docs_add` | docshare.rs | A | share the reviewed path (must equal what `docs_check` showed); writes only the app's own list |
 | | `docs_remove` | docshare.rs | A | stop sharing; never touches the shared files |
-| | `docs_read` | docshare.rs | | read one shared text file (256 KB cap, no binary, no images), rendered by the safe renderer |
+| | `docs_read` | docshare.rs | A | read one shared text file (256 KB cap, no binary, no images), rendered by the safe renderer |
 | | `live_activity` | live.rs | M | per-session state, byte counters, latest tool name; logs are read after the manager lock is released, from a byte-offset cache |
-| | `live_states` | live.rs, attention.rs | M | per session: needs_you, working, idle, stuck, stopped or refused, since, a short reason and, for needs_you only, the question on screen as one redacted line (at most 80 characters); with the `generation` and `status` of the roster it was read from; from the terminal tail, the provider log tail, the process and hook lines matched by session id; when unsure, working |
+| | `live_states` | live.rs, attention.rs | A, M | per session: needs_you, working, idle, stuck, stopped or refused, since, a short reason and, for needs_you only, the question on screen as one redacted line (at most 80 characters); with the `generation` and `status` of the roster it was read from; from the terminal tail, the provider log tail, the process and hook lines matched by session id; when unsure, working |
 | | `live_stop_all` | live.rs | M | stops every running session |
 | | `live_start` | live.rs | M | spawns the CLI in a pseudo-terminal |
 | | `live_read` | live.rs | M | reads terminal output (base64); while the same launch runs, no roster refresh or query, and the bytes are copied outside the manager lock |
@@ -68,13 +68,13 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Codex hook | `codex_hook_status` | hooksignal.rs | A | snippet for the user's own Codex `notify` setting (turn complete), last signal seen; read-only |
 | Files accessed | `files_access_status`, `files_access_report` | filesaccess.rs | A | snippet for the user's own Claude PostToolUse hook; newest file reads and writes the hook logged (denied names shown as hidden, paths redacted); read-only |
 | Tasks | `tasks_status`, `tasks_report`, `workflows_report` | tasks.rs | A | snippet for the user's own Claude UserPromptSubmit and Stop hooks (each line also logs `tp`, Claude's `transcript_path`); status adds the log file size; tasks paired per session (label = first prompt line, path-like words naming a denied name masked, redacted, 80 chars). Tokens per finished task: the transcript named by `tp` is opened only if it is an absolute `.jsonl` path under `<Claude root>/projects/<project>/` with no symlink on the way and a regular file at the end; at most 32 MB (the end of a bigger file; n/a when the task starts before the part read) is read; each line is deserialised into a struct holding only `timestamp`, `sessionId`, `message.id` (one count per message) and the four `message.usage` numbers, never content; lines of other sessions are skipped; the four sums (input, output, cache written, cache read, kept apart) go to the page, never the path or text; n/a (with a reason, no path) when `tp` is missing, the file is missing, unreadable or refused, or capped; nothing for running tasks. `workflows_report` returns `{runs, skipped, truncated, note}`: the newest run records by file time (id, state, agents, start, duration, token total, project = last segment of the decoded folder slug, blank when any segment is a denied name; never the session folder, prompts or outputs), unusable records counted. The record format is observed, not specified, and may change |
-| Subagents | `subagents_report` | subagents.rs | A | read-only: for the given Claude session ids (UUIDs only, at most 32), the subagents Claude Code recorded under `<claude>/projects/<slug>/<session>/subagents/` (an observed format): type, description (first line, path words naming denied folders hidden, redacted, 80 characters), depth, state (running, finished, stale), age, whether the spawn record set a model of its own (`requested_model`), the model of the first assistant record and the time of the first record from the first 1 MiB of its transcript (`model`, `duration`; a first record over 1 MiB is skipped to its end, at most 16 MiB; cached per file, at most 64 new reads per call, newest first, refused files cost no read), the main session's first reply model from the head of `<slug>/<session>.jsonl` (`main_model`, only for sessions with subagents) and `inherits_main` (no model of its own and a first reply that is unknown or the main model), and usage totals of the 8 newest finished ones; Claude's folder is the anchor (opened following links; must be a folder of the user's) and the projects folder below it is pinned (refused, with `refused` set, when it is a symlink or it or Claude's folder is not the user's) and every folder and file below it is opened relative to that descriptor with O_NOFOLLOW; files are read only when regular, the user's and singly linked; meta files over 64 KB skipped, at most 200 per session; prompts and outputs never read |
+| Subagents | `subagents_report` | subagents.rs | A | read-only: for the given Claude session ids (more than 200 refused; the first 32 valid UUIDs are read), the subagents Claude Code recorded under `<claude>/projects/<slug>/<session>/subagents/` (an observed format): type, description (first line, path words naming denied folders hidden, redacted, 80 characters), depth, state (running, finished, stale), age, whether the spawn record set a model of its own (`requested_model`), the model of the first assistant record and the time of the first record from the first 1 MiB of its transcript (`model`, `duration`; a first record over 1 MiB is skipped to its end, at most 16 MiB; cached per file, at most 64 new reads per call, newest first, refused files cost no read), the main session's first reply model from the head of `<slug>/<session>.jsonl` (`main_model`, only for sessions with subagents) and `inherits_main` (no model of its own and a first reply that is unknown or the main model), and usage totals of the 8 newest finished ones across the report (a transcript over 8 MiB is not counted); Claude's folder is the anchor (opened following links; must be a folder of the user's) and the projects folder below it is pinned (refused, with `refused` set, when it is a symlink or it or Claude's folder is not the user's) and every folder and file below it is opened relative to that descriptor with O_NOFOLLOW; files are read only when regular, the user's and singly linked; meta files over 64 KB skipped, at most 200 per session; prompts and outputs never read |
 | Needs you | `attention_list` | notify.rs | A | recent quiet, error and hook-waiting lines the monitor saw (in memory, 6 h) |
 | Plan limits | `claude_limits_status` | limits.rs | A | reads the small file a status line script writes from Claude Code's `rate_limits`; sets the alert percentage; never reads credentials |
-| Machine | `machine_status` | machine.rs | S | the Board's machine line: load against the CPU count, memory, free space on the Settings › Machine folders, entry count of the lock folder (capped at 200, never followed or opened; names only when the opened folder is yours and not group- or world-writable, deny-filtered and redacted), plan usage reading, the settings revision it was read for; each folder on a capped probe thread with a 2 s deadline (n/a when late); each path is walked from `/` one part at a time with O_NOFOLLOW, so a symlink at any depth is refused, and free space and the listing are read through the folder descriptor that walk opened |
-| Session changes | `session_changes` | live.rs / gitview.rs | A | changed files and commits since start in one session's repository; fixed read-only git status and log under the Git safety rules in SPEC.md (trusted absolute git, no repository helpers, owner and redirect checks, fail closed). The saved folder is checked first as a launch checks it (still its own canonical path, no symlink swapped in) and again after the read (same device and inode), else one-line refusal |
+| Machine | `machine_status` | machine.rs | A, S | the Board's machine line: load against the CPU count, memory, free space on the Settings › Machine folders, entry count of the lock folder (capped at 200, never followed or opened; names only when the opened folder is yours and not group- or world-writable, deny-filtered and redacted), plan usage reading, the settings revision it was read for; each folder on a capped probe thread with a 2 s deadline (n/a when late); each path is walked from `/` one part at a time with O_NOFOLLOW, so a symlink at any depth is refused, and free space and the listing are read through the folder descriptor that walk opened |
+| Session changes | `session_changes` | live.rs / gitview.rs | M | changed files and commits since start in one session's repository; fixed read-only git status and log under the Git safety rules in SPEC.md (trusted absolute git, no repository helpers, owner and redirect checks, fail closed). The saved folder is checked first as a launch checks it (still its own canonical path, no symlink swapped in) and again after the read (same device and inode), else one-line refusal |
 | Timeline | `timeline_list` | notify.rs | A | in-memory state changes of sessions (started, quiet, active again, ended), 24 h; no page shows it since Flow was trimmed (kept registered) |
-| Project files | `project_file_preview`, `project_file_write` | projwrite.rs | A | consent-gated write of CLAUDE.md, AGENTS.md, HANDOFF.md or BOARD.md into a registered session's folder: preview with hash, explicit confirm, optional backup into the app's `backups/` folder, atomic replace; no links, fixed names |
+| Project files | `project_file_preview`, `project_file_write` | projwrite.rs | M | consent-gated write of CLAUDE.md, AGENTS.md, HANDOFF.md or BOARD.md into a registered session's folder: preview with hash, explicit confirm, optional backup into the app's `backups/` folder, atomic replace; no links, fixed names. The write checks the confirmation and takes its matching preview before the session lookup runs the window check |
 | Board alert | `kanban_alert` | kanban.rs | A | read or switch the opt-in "a card is newly blocked" alert (Settings › Notifications); while it is on, the monitor reads `kanban/<project>.jsonl` (agents append lines; newest line per card wins) |
 | Away mode | `away_status` | away.rs | A | turn away mode on/off (app-owned flag file and instruction text), mark parked questions seen; lists the questions agents parked in `decisions/pending.jsonl`; hook snippet and instruction |
 | Mailbox | `mailbox_status`, `mailbox_list` | mailbox.rs | A | snippets for sending to and receiving from the agent mailbox (one JSONL file in the app's `mailbox/` folder, read-only for the app); recent messages |
@@ -82,8 +82,8 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | Wait alert | `wait_alert` | notify.rs | A | read or set the "session waits for you" alert (off until switched on, 1-120 minutes); flag file in the app data folder |
 | Claude settings | `claude_settings_view`, `claude_inventory` | claude_settings.rs | A | read-only permissions, hooks, env names; settings files opened relative to the folder, never through a symlink, never blocking; `integration: true` returns only fixed per-hook fields (event, source, integration, installed); skills, commands and agents (names and descriptions) |
 | Claude memory and history | `claude_memory_list`, `claude_memory_read`, `claude_sessions_list` | claude_memory.rs | A | read-only memory notes, CLAUDE.md and AGENTS.md (allow-list and deny names apply); past-session file names, sizes and times only |
-| Time | `time_report` | timelog.rs | A | per-project running and active time from the app's own daily totals |
-| Notifications | `webhook_status`, `webhook_save`, `webhook_clear`, `webhook_test` | notify.rs | A | up to five https webhook destinations with events (addresses never returned to the page); fixed `curl` call; test message |
+| Time | `time_report` | timelog.rs | S | per-project running and active time from the app's own daily totals |
+| Notifications | `webhook_status`, `webhook_save`, `webhook_clear`, `webhook_test` | notify.rs | S | up to five https webhook destinations with events (addresses never returned to the page); fixed `curl` call; test message |
 | Bundles | `bundle_export` | bundle.rs | S | writes a bundle file in the private exports folder |
 | | `bundle_list` | bundle.rs | A | lists bundle files there |
 | | `bundle_preview` | bundle.rs | A, S | validates and summarises one bundle; says when its resume_on_start differs from the current one (kept) |
@@ -94,9 +94,11 @@ Gate column: **S** = `with_store`, **A** = direct `authorized`, **M** = `manager
 | | `app_settings_apply` | settings.rs | S | applies interface scale to the webview |
 | | `app_about` | settings.rs | S | version, directories, saved CLI versions |
 | | `app_diagnostics_export` | settings.rs | A | writes a small diagnostic report to the exports folder |
-| | `app_quit` | background.rs | M | stops every session and exits the app (the Quit buttons on Sessions and Settings) |
+| | `app_quit` | background.rs | A | stops every session and exits the app (the Quit buttons on Sessions and Settings) |
 
 ## Which page calls which command
+
+The diagram shows examples, not every call.
 
 ```mermaid
 flowchart LR
@@ -108,6 +110,7 @@ flowchart LR
   notes["notes.js"] --> N["notes_*, bundle_*"]
   cc["claudecfg.js"] --> C["claude_config_view"]
   fl["flow.js"] --> A2["live_activity, subagents_report"]
+  dc["docs.js"] --> D["docs_list, docs_check, docs_add, docs_remove, docs_read"]
   wh["webhook.js"] --> W["webhook_status, webhook_save, webhook_clear, webhook_test"]
   bk["backup.js"] --> R["rclone_remotes, rclone_backup"]
 ```
