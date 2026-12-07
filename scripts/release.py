@@ -88,11 +88,13 @@ def prepare(root, folder, env):
     records = check_artifacts(folder, meta)
     notes = (f"# agentVIEW {meta['tag'] or meta['revision']}\n\n"
              f"Source commit: `{meta['commit']}`\n\n"
-             "Preview with simulated workspace records and explicitly launched local Claude Code and Codex terminals. Authenticated native-TUI recovery is awaiting verification.\n\n"
-             "Assets: committed source tarball and unsigned Linux x86_64 AppImage. "
-             "SHA-256 files check integrity; they are not signatures.\n\n"
-             "The AppImage requires glibc 2.34+, system WebKitGTK 4.1 and GTK 3. "
-             "Container smoke checks use `--appimage-extract-and-run`; FUSE is unverified. Wayland coverage is limited to isolated software-rendered Niri checks; see docs/NIRI.md.\n\n"
+             "agentVIEW is a local desktop workspace for the Claude Code and Codex terminals you start yourself. "
+             f"What changed in this version is listed under {meta['version']} in CHANGELOG.md.\n\n"
+             "Assets: the committed source as a tarball, and an unsigned Linux x86_64 AppImage built by the release workflow. "
+             "The SHA-256 files check integrity; they are not signatures.\n\n"
+             "The AppImage needs glibc 2.34 or newer and the system's WebKitGTK 4.1 and GTK 3, which it does not bundle. "
+             "The release checks start it in an Ubuntu 22.04 container under Xvfb (X11) with `--appimage-extract-and-run`, without FUSE, "
+             "and check that it keeps running, creates its database and draws its window.\n\n"
              "A version tag creates this as a draft. Review before publishing.\n")
     (folder / "RELEASE_NOTES.md").write_text(notes)
     provenance = dict(meta, files=records, notes_sha256=digest(folder / "RELEASE_NOTES.md"),
