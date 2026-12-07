@@ -40,5 +40,16 @@ class PrePrCheck(unittest.TestCase):
         r = self.repo(); (r / "t.txt").write_text("k=" + "ghp_" + "a" * 30 + "\n"); commit(r, "core: y")
         code, out = self.run_check(r); self.assertEqual(code, 1); self.assertNotIn("ghp_", out)
 
+    def test_private_key_headers_and_github_pats_fail_without_printing_them(self):
+        # Built from parts so this file itself carries no key header.
+        header = "-----BEGIN " + "RSA PRIV" + "ATE KEY-----"
+        for line in [header, "  " + header, 'key = "' + header, "x " + header.replace("RSA ", ""), "t=" + "github_" + "pat_" + "A1" * 15]:
+            with self.subTest(line=line[:12]):
+                r = self.repo(); (r / "k.txt").write_text(line + "\n"); commit(r, "core: z")
+                code, out = self.run_check(r); self.assertEqual(code, 1, out); self.assertIn("FAIL: no token or private-key shapes", out)
+                self.assertNotIn("PRIV" + "ATE KEY", out); self.assertNotIn("github_" + "pat_", out)
+                body = r.parent / "body.md"; body.write_text("## Why\n" + line + "\n")
+                code, out = self.run_check(r, body); self.assertEqual(code, 1, out)
+
 if __name__ == "__main__":
     unittest.main()

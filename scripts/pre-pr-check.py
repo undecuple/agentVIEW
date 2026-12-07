@@ -15,7 +15,9 @@ import argparse, re, subprocess, sys, tomllib
 from pathlib import Path
 
 BAD_FILE = re.compile(r"(^|/)(\.env[^/]*|id_(rsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|kdbx|sqlite3?|db|zip|7z|rar|tar|gz|tgz|iso|bin|elf|self|sprx|pkg|edat|rap|rif|log))$", re.I)
-TOKEN = re.compile(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+# The word boundary belongs to the word-shaped tokens only: a PEM header starts with "-", and "\b" before it would need a
+# word character in front, so a header at the start of a line or after a space or quote would never match.
+TOKEN = re.compile(r"(?i)(?:\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 HOME = re.compile(r"(/home/[a-z_][a-z0-9_-]*|/Users/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._ -]+)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 ATTRIBUTION = re.compile(r"(?im)^(co-authored-by:|claude-session:|signed-off-by:.*(claude|codex|gpt)|.*generated with \[?claude|.*claude\.ai/code|.*chatgpt\.com/share)")
