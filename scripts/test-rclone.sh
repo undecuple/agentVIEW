@@ -22,7 +22,11 @@ export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BA
 timeout --kill-after=8 60 xvfb-run -a -s '-screen 0 1440x1000x24' "$PWD/target/debug/agent-app" > "$run/rclone.log" 2>&1 || { tail -30 "$run/rclone.log";exit 1; }
 grep -E 'E2E (check|error|result)' "$run/rclone.log" | sed 's/%20/ /g'
 grep -qx 'WORKSPACE_E2E result=pass' "$run/rclone.log"
-# Only listremotes and copy (with --immutable, never sync/delete/move) may ever have been called.
-! grep -Eq '(sync|delete|move|purge|config|--delete)' "$run/argv.log"
-grep -c ' --immutable ' "$run/argv.log" >/dev/null
+# Only listremotes and copy (with --immutable, never sync/delete/move) may ever have been called. These are explicit `if`
+# checks: under `set -e` a bare `! grep` never stops the script, so a forbidden call would still have printed PASS.
+fail(){ echo "rclone backup: FAIL: $1 ($run)";exit 1; }
+if grep -Evq '^(listremotes|copy)( |$)' "$run/argv.log";then fail 'an rclone command other than listremotes or copy was called';fi
+if grep -Eq '(^| )--delete' "$run/argv.log";then fail 'a --delete option was passed';fi
+grep -q '^copy ' "$run/argv.log" || fail 'no copy was called'
+if grep '^copy ' "$run/argv.log" | grep -Evq ' --immutable( |$)';then fail 'a copy ran without --immutable';fi
 echo "rclone backup: PASS ($run)"
