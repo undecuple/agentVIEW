@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Layout audit in the real webview (debug build with --features workspace-e2e). Synthetic data only.
-# Prints one audit line per view and interface scale and saves screenshots next to the log.
+# Prints one audit line per view and interface scale and saves screenshots next to the log. Fails when any view has
+# overlapping or clipped text, a horizontal page scroll or a nested frame.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 run=${1:-$(mktemp -d /tmp/agentview-overlap.XXXXXX)}
@@ -24,7 +25,15 @@ printf '{"type":"assistant","timestamp":"%s","sessionId":"long-session-012345678
 chmod 600 "$sd/claude-tasks.jsonl"
 printf '{"runId":"wf_overlap-long-run-id-0123456789","agentCount":12,"durationMs":93784000,"workflowName":"a-very-long-workflow-name-that-must-not-overlap","status":"completed","startTime":%s000,"totalTokens":123456789012}' "$((now-5000))" > "$tdir/workflows/wf_overlap-long-run-id-0123456789.json"
 printf 'not json' > "$tdir/workflows/wf_broken-1.json"
-export AGENT_APP_TEST_CLAUDE_DIR="$run/claude"
+# Claude config view: a synthetic state file with long folder names. The real ~/.claude.json is never read.
+cat > "$run/claude.json" <<JSON
+{"projects":{"/srv/a-very-long-synthetic-project-directory-name/with/nested/folders/and-a-long-final-name":{"hasTrustDialogAccepted":true,"allowedTools":["Bash(ls)","Read"],"mcpServers":{"a-long-synthetic-mcp-server-name":{"command":"/usr/bin/true"}}},
+             "/srv/short":{"hasTrustDialogAccepted":false,"allowedTools":[],"mcpServers":{}},
+             "$run/missing-folder":{"hasTrustDialogAccepted":true,"allowedTools":[],"mcpServers":{}}},
+ "mcpServers":{"synthetic-global-server":{"command":"/usr/bin/true"}}}
+JSON
+chmod 600 "$run/claude.json"
+export AGENT_APP_TEST_CLAUDE_DIR="$run/claude" AGENT_APP_TEST_CLAUDE_JSON="$run/claude.json"
 export AGENT_APP_DATA_DIR="$run/data" AGENT_APP_CONFIG="$run/config/allowlist.toml" AGENT_APP_TEST_OVERLAP=1 AGENT_APP_TEST_PHASE=first
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11
 timeout --kill-after=8 150 xvfb-run -a -s '-screen 0 '"${AGENT_APP_TEST_SCREEN:-1440x1000}"'x24' bash -c '
@@ -40,3 +49,5 @@ timeout --kill-after=8 150 xvfb-run -a -s '-screen 0 '"${AGENT_APP_TEST_SCREEN:-
   wait "$pid"
 ' _ "$PWD/target/debug/agent-app" "$run/app.log" "$run" || { tail -35 "$run/app.log";exit 1; }
 grep -E 'audit=|result=' "$run/app.log" | sed 's/%20/ /g;s/%7C/|/g' || true
+grep -qx 'WORKSPACE_E2E result=pass' "$run/app.log" || { echo "Layout audit: FAIL ($run)";exit 1; }
+echo "Layout audit: PASS ($run)"
