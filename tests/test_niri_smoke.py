@@ -5,6 +5,7 @@ No compositor is launched. The valid blank fixtures deliberately exceed the old
 because a screenshot file was produced. ImageMagick must actually decode them.
 """
 import binascii
+import re
 import importlib.util
 from pathlib import Path
 import shutil
@@ -19,6 +20,21 @@ SPEC = importlib.util.spec_from_file_location(
     "agentview_niri_smoke", Path(__file__).resolve().parents[1] / "scripts/niri-smoke.py")
 SMOKE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SMOKE)
+
+
+def theme_token(theme, name):
+    """The last value of a custom property in ui/terminal.css's :root[data-theme=<theme>] blocks (the one the cascade uses)."""
+    css = (Path(__file__).resolve().parents[1] / "ui/terminal.css").read_text()
+    values = []
+    for block in re.findall(r":root\[data-theme=" + theme + r"\]\{([^}]*)\}", css):
+        values += re.findall(r"(?:^|;)" + re.escape(name) + r":(#[0-9a-fA-F]{6})", block)
+    if not values:
+        raise AssertionError(f"{name} for the {theme} theme not found in ui/terminal.css")
+    return values[-1].lower()
+
+
+def rgb(hex_colour):
+    return tuple(int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def png_fixture(width, height, pixel, rgba=False):
@@ -36,6 +52,16 @@ def png_fixture(width, height, pixel, rgba=False):
     return (b"\x89PNG\r\n\x1a\n" +
             chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6 if rgba else 2, 0, 0, 0)) +
             chunk(b"IDAT", zlib.compress(rows, level=0)) + chunk(b"IEND", b""))
+
+
+class ThemeTokens(unittest.TestCase):
+    """Needs no ImageMagick, so it runs wherever the unit tests run."""
+
+    def test_check_colours_are_the_app_theme_tokens(self):
+        # A theme change must fail here, not in the release workflow's smoke test.
+        for theme in ("dark", "light"):
+            self.assertEqual(SMOKE.ACCENT[theme], theme_token(theme, "--accent"), theme)
+            self.assertEqual(SMOKE.BACKGROUND[theme], theme_token(theme, "--bg"), theme)
 
 
 @unittest.skipUnless(shutil.which("magick"),
@@ -73,19 +99,20 @@ class RenderControls(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             SMOKE.check_render(blank)
 
-    def test_invisible_blue_pixels_do_not_count_as_rendered_content(self):
-        invisible = self.fixture("invisible-blue.png", lambda x, y: (102, 217, 239, 0), rgba=True)
+    def test_invisible_accent_pixels_do_not_count_as_rendered_content(self):
+        invisible = self.fixture("invisible-accent.png", lambda x, y: (*rgb(SMOKE.ACCENT["dark"]), 0), rgba=True)
         with self.assertRaises(RuntimeError):
             SMOKE.check_render(invisible)
 
     def test_workspace_accent_frame_is_accepted(self):
         def workspace(x, y):
-            # A Cyberdream blue panel header and border against the dark workspace surface.
+            # An accent panel header and border against the dark workspace surface.
+            accent = rgb(SMOKE.ACCENT["dark"])
             if 24 <= x < 168 and (24 <= y < 32 or 96 <= y < 100):
-                return (102, 217, 239)
+                return accent
             if 24 <= y < 100 and (24 <= x < 28 or 164 <= x < 168):
-                return (102, 217, 239)
-            return (30, 33, 36)
+                return accent
+            return rgb(SMOKE.BACKGROUND["dark"])
 
         frame = self.fixture("workspace-frame.png", workspace)
         self.assertGreater(SMOKE.check_render(frame), 0)
@@ -93,21 +120,23 @@ class RenderControls(unittest.TestCase):
                                   lambda x, y: (*workspace(x, y), 255), rgba=True)
         self.assertGreater(SMOKE.check_render(rgba_frame), 0)
 
-    def test_light_cyberdream_accent_is_accepted(self):
-        frame=self.fixture("light-frame.png",lambda x,y:(0,87,209) if 24<=x<168 and 24<=y<32 else (255,255,255))
+    def test_light_accent_is_accepted(self):
+        frame=self.fixture("light-frame.png",lambda x,y:rgb(SMOKE.ACCENT["light"]) if 24<=x<168 and 24<=y<32 else rgb(SMOKE.BACKGROUND["light"]))
         self.assertGreater(SMOKE.check_render(frame,theme="light"),0)
         with self.assertRaises(RuntimeError):SMOKE.check_render(frame,theme="dark")
 
-    def test_legacy_pink_is_not_the_new_palette_oracle(self):
-        frame=self.fixture("old-pink.png",lambda x,y:(233,129,165) if 24<=x<168 and 24<=y<32 else (30,33,36))
+    def test_old_cyan_accent_no_longer_passes(self):
+        # The dark theme's accent before 0.2.0; the app no longer draws its frames in it.
+        frame=self.fixture("old-cyan.png",lambda x,y:(102,217,239) if 24<=x<168 and 24<=y<32 else rgb(SMOKE.BACKGROUND["dark"]))
         with self.assertRaises(RuntimeError):SMOKE.check_render(frame)
+
 
     def test_neutral_compositor_focus_ring_does_not_pass_a_blank_webview(self):
         frame=self.fixture("focus-ring.png",lambda x,y:(123,132,150) if x<4 or x>=188 or y<4 or y>=124 else (27,29,30))
         with self.assertRaises(RuntimeError):SMOKE.check_render(frame)
 
     def test_solid_accent_blank_window_is_rejected(self):
-        blank=self.fixture("blue-blank.png",lambda x,y:(102,217,239))
+        blank=self.fixture("accent-blank.png",lambda x,y:rgb(SMOKE.ACCENT["dark"]))
         with self.assertRaises(RuntimeError):SMOKE.check_render(blank)
 
     def test_malformed_image_is_rejected_by_decoder(self):

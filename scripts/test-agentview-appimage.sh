@@ -44,7 +44,7 @@ import runpy,sys
 check=runpy.run_path('scripts/niri-smoke.py',run_name='agentview_render_check')['check_render']
 print(check(sys.argv[1]))
 PYRENDER
-  ); then echo "Cyberdream dark accent-pixel fraction: $frac"; else echo "FAIL: themed workspace rendering absent"; fail=1; fi
+  ); then echo "Dark theme accent-pixel fraction: $frac"; else echo "FAIL: themed workspace rendering absent"; fail=1; fi
 else echo "FAIL: no workspace screenshot"; fail=1; fi
 echo "== (b) without WebKitGTK"
 set +e
