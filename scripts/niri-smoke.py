@@ -20,9 +20,15 @@ import time
 import re
 
 
+# The default dark theme's and the light theme's --accent and --bg in ui/terminal.css; tests/test_niri_smoke.py fails if they
+# drift apart. A rendered workspace shows some accent pixels (frame titles, the active nav item); a blank window shows none.
+ACCENT = {"dark": "#f08cb0", "light": "#b8336f"}
+BACKGROUND = {"dark": "#1b1d1e", "light": "#fdfbfa"}
+
+
 def check_render(path, theme="dark"):
-    accent={"dark":"#66d9ef","light":"#0057d1"}[theme]
-    background={"dark":"#1b1d1e","light":"#ffffff"}[theme]
+    accent = ACCENT[theme]
+    background = BACKGROUND[theme]
     result = subprocess.run(["magick", str(path), "-background", background, "-alpha", "remove", "-alpha", "off",
                              "-fuzz", "14%", "-fill", "black", "+opaque", accent,
                              "-fill", "white", "-opaque", accent, "-format", "%[fx:mean]", "info:"],
@@ -171,7 +177,7 @@ def main():
                   "backend": "native Wayland inside nested Niri on private Xvfb",
                   "client": "native workspace-e2e synthetic terminals" if args.native_fixture else "release AppImage in Ubuntu container",
                   "app_id": before.get("app_id"), "cases": [f"{width} column / scale {scale}" for _, width, scale in cases],
-                  "accent_fractions": fractions, "palette": "cyberdream-"+args.theme,
+                  "accent_fractions": fractions, "palette": "agentview-"+args.theme,
                   "limits": "software rendering; physical input/IME/clipboard/multi-monitor/performance unverified"}
         (run / "result.json").write_text(json.dumps(result, indent=2))
         print("Niri Wayland smoke: PASS", run)
