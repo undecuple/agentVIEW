@@ -496,7 +496,7 @@
   // A chip opened by a key pastes at once; the focus stays on the chip until that key is released (hold), so a held Enter cannot submit the text.
   $('quick-buttons').onkeydown=e=>{const button=e.target.closest('[data-quick]');if(button&&!button.disabled)keyOpen(e,button,()=>quick(button));};
   $('live-paste-custom').onclick=()=>pastePrompt($('live-custom').value);
-  const mutate=async(command,args,done)=>{if(busy)return;busy=true;mutation++;try{const next=await invoke(command,args);sessions=sessions.map(x=>x.id===next.id?next:x);rosterSig='';notice(done);}catch(e){notice(String(e));}finally{busy=false;confirming=false;render();}};
+  const mutate=async(command,args,done)=>{if(busy)return;busy=true;mutation++;render();try{const next=await invoke(command,args);sessions=sessions.map(x=>x.id===next.id?next:x);rosterSig='';notice(done);}catch(e){notice(String(e));}finally{busy=false;confirming=false;render();}};
   $('live-rename-form').onsubmit=e=>{e.preventDefault();const s=current();if(s)mutate('live_rename',{id:s.id,label:$('live-rename').value},'Renamed. Claude Code shows the new name the next time the session starts.');};
   function removeUi(on){$('live-remove').hidden=on;$('live-remove-note').hidden=!on;$('live-remove-confirm').hidden=!on;$('live-remove-cancel').hidden=!on;}
   $('live-remove').onclick=()=>{const s=current();if(!s)return;$('live-remove-confirm').textContent=`Confirm: remove ${s.label||'this project'} from this app`;removeUi(true);};

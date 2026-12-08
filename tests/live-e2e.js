@@ -624,6 +624,7 @@
           $('live-remote-confirm').click();await until(async()=>(await snapshot())[0].remote_control===true,'Remote Control saved');
           await until(()=>$('live-remote-state').textContent==='On at next start','Remote Control state shown');
           $('live-rename').value='alpha lead';$('live-rename-form').dispatchEvent(new Event('submit',{cancelable:true}));
+          assert($('live-start').disabled&&$('live-rename').disabled,'while a rename is being saved, Start and Rename are disabled');
           await until(async()=>(await snapshot())[0].label==='alpha lead','renamed while stopped');
         }
         await until(()=>!$('live-start').disabled,'start enabled once the previous action finished');
