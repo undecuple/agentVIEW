@@ -140,7 +140,12 @@
     { // A narrow terminal column hides the bar's copy buttons; the ⋯ menu then offers copy last 100 lines and copy all.
       const panel=document.querySelector('#live .live-terminal-panel'),tools=document.querySelector('#live .live-bar .term-tools'),item=$('live-more-copy-all');
       const seen=el=>getComputedStyle(el).display!=='none'&&el.getBoundingClientRect().width>0;
-      $('live-more').click();assert(!seen(item)&&!seen($('live-more-copy-last')),'at full width the ⋯ menu does not repeat the copy buttons');$('live-more').click();
+      // A wide column, set on the panel: in the narrow run the column is already under 760 px, where the menu should repeat them.
+      panel.style.minWidth=panel.style.maxWidth='1000px';
+      try{
+        await until(()=>seen(tools),'at 1000 px the bar shows its copy buttons');
+        $('live-more').click();assert(!seen(item)&&!seen($('live-more-copy-last')),'at 1000 px the ⋯ menu does not repeat the copy buttons');$('live-more').click();
+      }finally{panel.style.minWidth=panel.style.maxWidth='';}
       panel.style.maxWidth='520px';
       try{
         await until(()=>!seen(tools),'at 520 px the bar hides its copy buttons');
@@ -240,7 +245,10 @@
     const claudeCard=$('usage-providers').querySelector('[data-provider=claude]');
     assert([...claudeCard.querySelectorAll('dd')].map(cell=>cell.firstChild.textContent).join('|')==='96|Unavailable|55|9','provider card shows supported counters even when total is unknown');
     assert(x.totals.input_tokens===160&&x.totals.cached_input_tokens===60&&x.totals.output_tokens===35&&x.totals.total_tokens===195,'Codex cumulative usage is not summed or counted twice');
-    assert(x.daily.length===2&&x.daily.find(d=>d.date===new Date().toISOString().slice(0,10)).totals.total_tokens===75,'Codex daily measurement uses cumulative differences');
+    // The fixture writes two days, the day before its own UTC date and that date. The later one is checked, not the clock's
+    // date read again here: a run crossing 00:00 UTC between the fixture and this line would otherwise look for a third day.
+    {const days=x.daily.map(d=>d.date).sort();
+     assert(x.daily.length===2&&x.daily.find(d=>d.date===days[1]).totals.total_tokens===75,'Codex daily measurement uses cumulative differences');}
     const repeated=await invoke('usage_refresh');
     assert(JSON.stringify(repeated.sessions.map(s=>s.totals))===JSON.stringify(first.sessions.map(s=>s.totals)),'repeated refresh does not double-count');
     if(TEST_PHASE==='first'){
@@ -612,8 +620,9 @@
           const s0=(await snapshot())[0];
           assert(s0.display_name==='alpha coordinator · Claude'&&$('live-name').textContent==='alpha coordinator'&&!/Claude.*Claude Code/.test($('live-name').textContent),'clear session name in the bar, the provider shown once');
           { // The provider label stays visible in the bar: the full name in a wide column (1200 px), the short one at 640 px.
+            // Inside the column's own edge, not the window's: the narrow run's window is narrower than the 1200 px column.
             const panel=document.querySelector('#live .live-terminal-panel'),kind=$('live-kind'),id=document.querySelector('#live .live-id');
-            const visible=()=>{const r=kind.getBoundingClientRect(),c=id.getBoundingClientRect();return getComputedStyle(kind).display!=='none'&&r.width>0&&r.left>=c.left-1&&r.right<=c.right+1&&r.right<=window.innerWidth;};
+            const visible=()=>{const r=kind.getBoundingClientRect(),c=id.getBoundingClientRect();return getComputedStyle(kind).display!=='none'&&r.width>0&&r.left>=c.left-1&&r.right<=c.right+1&&r.right<=panel.getBoundingClientRect().right+1;};
             try{
               for(const [w,text] of [['1200px','· Claude Code'],['640px','· Claude']]){panel.style.minWidth=panel.style.maxWidth=w;
                 await until(()=>visible()&&kind.innerText.trim()===text,`${w} session bar: the provider label "${text}" is visible`);report('check',`${w} session bar: the provider label "${text}" is visible`);}
