@@ -29,8 +29,8 @@ Total is input plus output. Claude's raw ordinary input excludes both cache
 categories, whereas Codex's cached input is already a subset of its input.
 Unsupported or missing counters remain Unavailable rather than a measured zero.
 Provider cards show reported subtotals with session coverage; they do not claim
-complete machine-wide usage. Separate subagent transcripts and unrelated sessions
-are outside this milestone.
+complete machine-wide usage. A Claude session's totals include its subagents and
+workflow agents (see Sources); unrelated sessions are outside this milestone.
 
 Session totals, provider subtotals and daily UTC measurements can be filtered by
 provider and all recorded time/today/last 7/last 30 days. Days without a measurement
@@ -91,9 +91,37 @@ changed, missing, ambiguous or unsupported sources must fail visibly and retain
 historical values without inventing fresh usage. Custom Claude project directory
 names and unsupported path encodings are not discovered by a global scan.
 
-Read bounds are 32 MiB per source, 64 MiB per refresh, 1 MiB per JSONL line,
-100,000 records per source and 4,096 daily buckets. Reaching a bound preserves
-saved readings with a visible source status; it does not silently truncate totals.
+A log is read in full once and after that only its new lines. The app saves where
+the last complete line ended, a hash of the 4 KiB before that point, and the
+running figures (message IDs, times and numbers, never content). It resumes only
+when the file, the conversation and those bytes are unchanged, and otherwise
+reads from the start. A first read of a long log is spread over refreshes, at most
+256 MiB of one log and 1 GiB in all per refresh; until it is finished the session
+shows that it is still being read, and no partial figures. A refresh that has
+used its budget leaves the remaining logs for the next one. Only lines that can
+carry usage are parsed. A Claude reply is final once 4,096 newer messages have
+followed it, and a later copy of it is not counted again.
+
+Read bounds are 16 MiB per JSONL line and 4,096 daily buckets. Reaching a bound
+preserves saved readings with a visible source status; it does not silently
+truncate totals.
+
+A Claude reply must carry the session's own ID and a working folder that is the
+project folder or a folder below it (a worktree or subfolder); any other folder
+is an identity mismatch.
+
+Claude Code writes each subagent's turns to its own log in the session's folder,
+`<session>/subagents/agent-<id>.jsonl`, and a workflow's agents to
+`<session>/subagents/workflows/<run>/agent-<id>.jsonl`. These are counted with the
+session, each with its own cursor; in a busy session they can be more than half
+its input. In such a log only side-chain replies count, and each
+must also carry the log's agent ID. The main log counts only its own turns, so
+nothing is counted twice. Linked folders and linked logs are not followed. If
+Claude Code later deletes a subagent log, the figures already read from it are
+kept, so totals do not go down. The context figure is always the main
+conversation's. Replies from the `<synthetic>` model (Claude Code's local
+placeholders, such as an interrupted turn) are not model calls and are not
+counted.
 Each per-session counter is capped at 10^12 so aggregates across the maximum
 64 managed sessions remain exact JavaScript integers. Refresh checks cancellation
 between chunks. Linux `openat2` refuses symlinks/escapes; no unsafe fallback is used.

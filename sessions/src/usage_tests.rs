@@ -35,6 +35,10 @@ impl Fixture{
         };fs::create_dir_all(path.parent().unwrap()).unwrap();path
     }
     fn refresh(&mut self)->UsageSession{self.manager.refresh_usage(&self.roots).unwrap().sessions.remove(0)}
+    /// Refreshes until a long log's first read is finished (each refresh reads a bounded part of it).
+    fn refresh_until_read(&mut self)->UsageSession{
+        for _ in 0..200{let s=self.refresh();if s.status!="catching_up"{return s;}}panic!("the log was never read to the end")
+    }
 }
 fn write(path:&Path,values:&[Value]){
     let data=values.iter().map(|v|serde_json::to_string(v).unwrap()+"\n").collect::<String>();
@@ -216,7 +220,72 @@ fn registered_sessions_are_not_read_and_large_sources_and_day_sets_are_bounded()
     let oversized=f.refresh();assert_eq!(oversized.status,"too_large");assert_eq!(oversized.totals,measured.totals);
     let start=chrono::NaiveDate::from_ymd_opt(2000,1,1).unwrap();
     let rows:Vec<Value>=(0..4097).map(|i|claude(&r,&format!("bounded-message-{i}"),&(start+chrono::Duration::days(i)).to_string(),1,0,0)).collect();
-    write(&path,&rows);let too_many_days=f.refresh();assert_eq!(too_many_days.status,"too_large");assert_eq!(too_many_days.totals,measured.totals);
+    write(&path,&rows);let too_many_days=f.refresh_until_read();assert_eq!(too_many_days.status,"too_large");assert_eq!(too_many_days.totals,measured.totals);
+}
+
+#[test]
+fn a_reply_in_a_folder_below_the_project_counts_and_one_elsewhere_is_refused(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    let mut below=claude(&r,"two","2026-11-22",5,0,0);below["cwd"]=json!(format!("{}/.claude/worktrees/lane",r.project_dir));
+    write(&path,&[claude(&r,"one","2026-11-21",10,0,0),below.clone()]);
+    let read=f.refresh();assert_eq!(read.status,"ok");assert_eq!(read.totals.input_tokens,Some(15));
+    for elsewhere in [format!("{}-other",r.project_dir),format!("{}/../elsewhere",r.project_dir),"/tmp".to_string(),"relative/path".to_string()]{
+        let mut outside=claude(&r,"three","2026-11-23",7,0,0);outside["cwd"]=json!(elsewhere);
+        write(&path,&[claude(&r,"one","2026-11-21",10,0,0),below.clone(),outside]);
+        let refused=f.refresh();assert_eq!(refused.status,"identity_mismatch","{elsewhere}");assert_eq!(refused.totals,read.totals);
+    }
+    let mut other=claude(&r,"four","2026-11-23",7,0,0);other["sessionId"]=json!(Uuid::new_v4().to_string());
+    write(&path,&[claude(&r,"one","2026-11-21",10,0,0),below,other]);assert_eq!(f.refresh().status,"identity_mismatch");
+}
+
+#[test]
+fn a_long_log_is_read_over_several_refreshes_and_then_only_its_new_lines(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    let mut rows:Vec<Value>=(0..1000).map(|i|claude(&r,&format!("long-{i}"),if i<500{"2026-11-21"}else{"2026-11-22"},10,2,1)).collect();
+    // Lines with no usage are passed over unread, however they look.
+    rows.insert(5,json!({"type":"user","text":"x".repeat(4000)}));write(&path,&rows);
+    let size=fs::metadata(&path).unwrap().len();assert!(size>3*usage::SOURCE_BYTES_FOR_TESTS,"the fixture must need several reads");
+    let first=f.refresh();assert_eq!(first.status,"catching_up");assert_eq!(first.totals,UsageTotals::default(),"no partial figures are shown");
+    let read=f.refresh_until_read();assert_eq!(read.status,"ok");
+    assert_eq!(read.totals.input_tokens,Some(1000*13));assert_eq!(read.totals.output_tokens,Some(1000));
+    assert_eq!(read.daily.len(),2);assert_eq!(read.daily[0].totals.input_tokens,Some(500*13));
+    // Only the new line is read: the result is the same as a fresh full read.
+    let extra=claude(&r,"long-new","2026-11-23",100,0,0);
+    OpenOptions::new().append(true).open(&path).unwrap().write_all((serde_json::to_string(&extra).unwrap()+"\n").as_bytes()).unwrap();
+    let grown=f.refresh();assert_eq!(grown.status,"ok");assert_eq!(grown.totals.input_tokens,Some(1000*13+100));
+    let offset:u64=f.manager.connection.query_row("SELECT offset FROM usage_cursors",[],|r|r.get(0)).unwrap();
+    assert_eq!(offset,fs::metadata(&path).unwrap().len());
+    f.manager.connection.execute("DELETE FROM usage_cursors",[]).unwrap();f.manager.connection.execute("DELETE FROM usage_readings",[]).unwrap();
+    assert_eq!(f.refresh_until_read().totals,grown.totals,"a fresh full read agrees with the incremental one");
+}
+
+#[test]
+fn more_messages_than_stay_open_close_and_a_later_copy_of_a_closed_one_is_not_counted(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    let count=usage::OPEN_MESSAGES_FOR_TESTS+10;
+    let mut rows:Vec<Value>=(0..count).map(|i|claude(&r,&format!("m{i}"),"2026-11-21",1,0,0)).collect();write(&path,&rows);
+    let read=f.refresh_until_read();assert_eq!(read.status,"ok");assert_eq!(read.totals.input_tokens,Some(count as u64));
+    // A copy of the first (closed) message is ignored; a revision of the newest (still open) one replaces it.
+    rows.push(claude(&r,"m0","2026-11-21",50,0,0));rows.push(claude(&r,&format!("m{}",count-1),"2026-11-21",3,0,0));
+    let tail:String=rows[count..].iter().map(|v|serde_json::to_string(v).unwrap()+"\n").collect();
+    OpenOptions::new().append(true).open(&path).unwrap().write_all(tail.as_bytes()).unwrap();
+    let after=f.refresh();assert_eq!(after.status,"ok");assert_eq!(after.totals.input_tokens,Some(count as u64+2));
+}
+
+#[test]
+fn a_log_rewritten_in_place_is_read_again_from_the_start(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"one","2026-11-21",10,0,0)]);assert_eq!(f.refresh().totals.input_tokens,Some(10));
+    // Same length, different bytes before the cursor: the saved position no longer fits, so the whole log is read again.
+    write(&path,&[claude(&r,"one","2026-11-21",20,0,0)]);assert_eq!(f.refresh().totals.input_tokens,Some(20));
+}
+
+#[test]
+fn a_store_without_the_cursor_table_gets_it_on_refresh(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"one","2026-11-21",10,0,0)]);
+    f.manager.connection.execute("DROP TABLE usage_cursors",[]).unwrap();
+    let read=f.refresh();assert_eq!(read.status,"ok");assert_eq!(read.totals.input_tokens,Some(10));
 }
 
 #[test]
@@ -278,4 +347,65 @@ fn a_store_from_before_the_history_table_gets_it_on_open_and_keeps_its_readings(
     assert_eq!(manager.connection.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),3);
     let again=manager.usage_snapshot().unwrap().sessions.remove(0);assert_eq!(again.totals,measured.totals);assert_eq!(again.earlier_conversations,0);
     let mut view=SessionManager::open_usage_view(&dir).unwrap();assert_eq!(view.usage_snapshot().unwrap().sessions[0].totals,measured.totals);
+}
+
+/// A subagent's reply as Claude Code logs it in the session's folder: a side chain of the same conversation.
+fn subagent(record:&SessionInfo,agent:&str,id:&str,date:&str,input:u64)->Value{
+    let mut v=claude(record,id,date,input,0,0);v["isSidechain"]=json!(true);v["agentId"]=json!(agent);v
+}
+fn subagent_path(main:&Path,relative:&str)->PathBuf{
+    let path=main.with_extension("").join("subagents").join(relative);fs::create_dir_all(path.parent().unwrap()).unwrap();path
+}
+
+#[test]
+fn subagent_and_workflow_agent_logs_count_with_their_session_and_placeholders_do_not(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"main-1","2026-11-21",100,0,0)]);
+    let mut placeholder=subagent(&r,"a1","sub-2","2026-11-22",9999);placeholder["message"]["model"]=json!("<synthetic>");
+    write(&subagent_path(&path,"agent-a1.jsonl"),&[subagent(&r,"a1","sub-1","2026-11-22",50),placeholder]);
+    write(&subagent_path(&path,"workflows/wf_run/agent-w1.jsonl"),&[subagent(&r,"w1","wf-1","2026-11-21",25)]);
+    // Files that are not agent logs are not read.
+    write(&subagent_path(&path,"workflows/wf_run/journal.jsonl"),&[claude(&r,"journal","2026-11-21",7777,0,0)]);
+    let read=f.refresh();assert_eq!(read.status,"ok");
+    assert_eq!(read.totals.input_tokens,Some(175));assert_eq!(read.totals.output_tokens,Some(3));
+    let days:Vec<_>=read.daily.iter().map(|d|(d.date.as_str(),d.totals.input_tokens)).collect();
+    assert_eq!(days,vec![("2026-11-21",Some(125)),("2026-11-22",Some(50))]);
+    assert_eq!(read.context_tokens,Some(100),"the context is the main conversation's, never a subagent's");
+    // A new subagent reply is read on the next refresh, and an unchanged log is not counted twice.
+    write(&subagent_path(&path,"agent-a1.jsonl"),&[subagent(&r,"a1","sub-1","2026-11-22",50),subagent(&r,"a1","sub-3","2026-11-22",5)]);
+    assert_eq!(f.refresh().totals.input_tokens,Some(180));assert_eq!(f.refresh().totals.input_tokens,Some(180));
+}
+
+#[test]
+fn a_deleted_subagent_log_keeps_its_figures_and_removing_the_session_drops_its_cursors(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"main-1","2026-11-21",100,0,0)]);
+    let sub=subagent_path(&path,"agent-a1.jsonl");write(&sub,&[subagent(&r,"a1","sub-1","2026-11-22",50)]);
+    assert_eq!(f.refresh().totals.input_tokens,Some(150));
+    fs::remove_file(&sub).unwrap();
+    let after=f.refresh();assert_eq!(after.status,"ok");assert_eq!(after.totals.input_tokens,Some(150));
+    let rows:i64=f.manager.connection.query_row("SELECT count(*) FROM usage_cursors",[],|r|r.get(0)).unwrap();assert_eq!(rows,2);
+    f.manager.remove(&r.id).unwrap();
+    let rows:i64=f.manager.connection.query_row("SELECT count(*) FROM usage_cursors",[],|r|r.get(0)).unwrap();assert_eq!(rows,0);
+}
+
+#[test]
+fn a_subagent_log_from_another_agent_or_conversation_or_a_main_turn_in_it_is_refused_and_links_are_not_followed(){
+    let mut f=Fixture::new();let r=f.record(Provider::Claude);let path=f.path(&r);
+    write(&path,&[claude(&r,"main-1","2026-11-21",100,0,0)]);
+    let sub=subagent_path(&path,"agent-a1.jsonl");
+    write(&sub,&[subagent(&r,"other","sub-1","2026-11-22",50)]);
+    let refused=f.refresh();assert_eq!(refused.status,"identity_mismatch");
+    let mut foreign=subagent(&r,"a1","sub-1","2026-11-22",50);foreign["sessionId"]=json!(Uuid::new_v4().to_string());
+    write(&sub,&[foreign]);assert_eq!(f.refresh().status,"identity_mismatch");
+    // A reply not marked as a side chain is not the subagent's and is passed over.
+    write(&sub,&[claude(&r,"main-copy","2026-11-22",50,0,0)]);
+    let read=f.refresh();assert_eq!(read.status,"ok");assert_eq!(read.totals.input_tokens,Some(100));
+    // A linked workflows folder, or a linked agent log, is not read.
+    let elsewhere=f.base.join("elsewhere");fs::create_dir_all(elsewhere.join("wf_x")).unwrap();
+    write(&elsewhere.join("wf_x/agent-w1.jsonl"),&[subagent(&r,"w1","wf-1","2026-11-21",25)]);
+    symlink(&elsewhere,path.with_extension("").join("subagents/workflows")).unwrap();
+    assert_eq!(f.refresh().totals.input_tokens,Some(100));
+    symlink(elsewhere.join("wf_x/agent-w1.jsonl"),path.with_extension("").join("subagents/agent-w1.jsonl")).unwrap();
+    assert_ne!(f.refresh().status,"ok","a linked agent log fails closed");
 }
