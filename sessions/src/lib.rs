@@ -453,6 +453,7 @@ impl SessionManager {
         sql(tx.execute("DELETE FROM usage_readings WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM usage_history WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM usage_sources WHERE app_session_id=?1", params![id]))?;
+        sql(tx.execute("DELETE FROM usage_cursors WHERE app_session_id=?1 OR substr(app_session_id,1,length(?1)+1)=?1||'/'", params![id]))?;
         sql(tx.execute("DELETE FROM session_follows WHERE app_session_id=?1", params![id]))?;
         sql(tx.execute("DELETE FROM sessions WHERE id=?1", params![id]))?;
         sql(tx.commit())?;
