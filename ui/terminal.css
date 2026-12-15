@@ -767,6 +767,9 @@ body[data-page=sessions] main{padding-top:8px;padding-bottom:0}
 :root[data-theme] #subs-table td{height:27px;padding:0 8px;font-size:12px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;border-top:1px solid var(--line)}
 :root[data-theme] #subs-table .flow-group td{color:var(--muted);border-top:1px solid var(--line-strong)}
 #subs-table .flow-group strong{color:var(--strong,var(--text));font-weight:400}
+:root[data-theme] #subs-table .flow-done-row td{color:var(--muted)}
+:root[data-theme] #subs-table .flow-fold{background:none;border:0;padding:0;min-height:0;height:auto;color:inherit;font:inherit;cursor:pointer}
+:root[data-theme] #subs-table .flow-fold:hover,:root[data-theme] #subs-table .flow-fold:focus-visible{color:var(--text);text-decoration:underline}
 .flow-dot{display:inline-block;width:1em}
 .flow-row[data-state=running] .flow-state{color:var(--green)}
 .flow-row[data-state=finished] .flow-state,.flow-row[data-state=stale] .flow-state{color:var(--muted)}

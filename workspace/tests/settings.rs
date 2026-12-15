@@ -61,7 +61,7 @@ fn every_closed_choice_and_numeric_limit_is_validated_before_mutation(){
     for value in [9,25]{let mut s=defaults.clone();s.terminal_font_size=value;invalid.push(s);}
     let mut s=defaults.clone();s.terminal_scrollback=10001;invalid.push(s);
     for value in [1,59,301,901]{let mut s=defaults.clone();s.usage_refresh_seconds=value;invalid.push(s);}
-    for field in ["theme","density","default_page","preferred_provider","hierarchy_provider","hierarchy_project","hierarchy_status","hierarchy_view","live_provider_filter","usage_provider","usage_period","close_behavior"]{
+    for field in ["theme","density","default_page","preferred_provider","hierarchy_provider","hierarchy_project","hierarchy_status","hierarchy_view","live_provider_filter","usage_provider","usage_period","close_behavior","flow_done"]{
         let mut value=serde_json::to_value(&defaults).unwrap();value[field]=json!("unrecognized-private-value");invalid.push(serde_json::from_value(value).unwrap());
     }
     for setting in invalid{let error=store.settings_save(0,setting).unwrap_err();assert!(!error.contains("unrecognized-private-value"));assert_eq!(store.settings_snapshot().unwrap().revision,0);}
