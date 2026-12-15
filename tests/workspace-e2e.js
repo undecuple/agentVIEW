@@ -47,16 +47,31 @@
       {// Stubbed reads: Codex-only sessions, a subagent whose type chose its own model, a failed read, a filter that matches nothing.
        const nativeInvoke=AppIPC.invoke,sid='0b0e5a5e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';let mode='codex';
        const row=(id,name,provider)=>({id,display_name:name,label:'',project:'p',provider,status:'running',running:true,idle_ms:0});
+       const fin=(id,tokens)=>({id,kind:'Explore',description:'Done '+id,state:'finished',depth:1,age:60,tokens,tokens_why:'not read',model:'claude-haiku-4-5',requested_model:null,inherits_main:false,duration:30});
+       const done=[fin('f1',{input:1000,output:200,cache_creation:0,cache_read:5}),fin('f2',null)];
        const sub={id:'a1',kind:'Explore',description:'Find callers',state:'running',depth:1,age:5,tokens:null,tokens_why:'running; counted when it finishes',model:'claude-haiku-4-5',requested_model:null,inherits_main:false,duration:10};
        AppIPC.invoke=(c,a)=>{
          if(c==='live_activity')return Promise.resolve(mode==='codex'?[row('codex-x','Codex only','codex')]:[row('codex-x','Codex only','codex'),row(sid,'Claude one','claude')]);
-         if(c==='subagents_report')return mode==='fail'?Promise.reject('stub read error'):Promise.resolve({note:'',refused:null,sessions:[{session:sid,skipped:0,truncated:false,more_files:false,search_truncated:false,found:true,main_model:'claude-opus-5-5',subs:[sub]}]});
+         if(c==='subagents_report')return mode==='fail'?Promise.reject('stub read error'):Promise.resolve({note:'',refused:null,sessions:[{session:sid,skipped:0,truncated:false,more_files:false,search_truncated:false,found:true,main_model:'claude-opus-5-5',subs:mode==='mixed'?[sub,...done]:mode==='doneonly'?done:[sub]}]});
          if(c==='files_access_report')return Promise.resolve([{t:1700000000,session:'abcdefgh-x',project:'p',kind:'read',tool:'Read',path:'/srv/example/a.txt',hidden:false}]);
          return nativeInvoke(c,a);};
        try{
          $('flow-reload').click();await until(()=>$('flow-empty').hidden&&!$('subs-empty').hidden&&$('subs-empty').textContent==='No Claude sessions','with only Codex sessions Flow says "No Claude sessions", not "No sessions yet"');
          mode='claude';$('flow-reload').click();await until(()=>$('subs-body').querySelectorAll('.flow-row').length===1&&!$('subs-table').hidden,'a stubbed subagent row is drawn');
          assert($('subs-body').querySelector('.flow-nomodel')?.textContent==='no model set'&&!$('subs-body').querySelector('.flow-inherit'),'a subagent whose first reply is not the main model is not flagged as inheriting it');
+         {// Done: Show / Collapse / Hide. The session line and its totals are the same in every mode.
+          const rowsN=()=>$('subs-body').querySelectorAll('.flow-row').length,fold=()=>$('subs-body').querySelector('.flow-fold'),totals=()=>$('subs-body').querySelector('.flow-group')?.textContent;
+          const pick=v=>{$('flow-done').value=v;$('flow-done').onchange();};
+          mode='mixed';pick('collapse');$('flow-reload').click();
+          await until(()=>rowsN()===1&&fold()?.textContent==='▸ 2 done · 1.2k tokens','Collapse folds the finished subagents into one line with their count and counted tokens');
+          const t0=totals();assert(t0.includes('3 subagents')&&t0.includes('1 running'),'the session line counts finished subagents while they are folded');
+          fold().click();assert(rowsN()===3&&fold().textContent.startsWith('▾ 2 done')&&fold().getAttribute('aria-expanded')==='true'&&document.activeElement===fold(),'the folded line opens in place and keeps keyboard focus');
+          fold().click();assert(rowsN()===1&&fold().getAttribute('aria-expanded')==='false','the open line folds again');
+          pick('hide');assert(rowsN()===1&&!fold()&&$('subs-body').querySelector('.flow-row').dataset.state==='running'&&totals()===t0,'Hide shows running subagents only and keeps the session totals');
+          pick('show');assert(rowsN()===3&&!fold()&&totals()===t0,'Show lists every subagent');
+          mode='doneonly';pick('hide');$('flow-reload').click();
+          await until(()=>rowsN()===0&&$('subs-body').querySelectorAll('.flow-group').length===1&&!$('subs-table').hidden&&$('subs-empty').hidden,'with only finished subagents, Hide keeps the session line instead of saying there are none');
+          pick('collapse');}
          mode='fail';$('flow-reload').click();await until(()=>$('subs-note').textContent.includes('stub read error'),'a failed read shows on the note line');
          assert(!$('subs-body').children.length&&$('subs-table').hidden,'a failed read clears the rows instead of leaving them as they were');
          $('files-kind').value='write';await $('files-kind').onchange();

@@ -51,8 +51,12 @@ pub struct AppSettings {
     /// Settings › Machine: one folder whose entries the Board counts as held locks (names only). Empty means none.
     #[serde(default)]
     pub machine_lock_dir:String,
+    /// Flow › Subagents: finished subagents are shown ("show"), folded into one line per session ("collapse", the default) or left out ("hide").
+    #[serde(default="default_flow_done")]
+    pub flow_done:String,
 }
 fn default_close_behavior()->String{"stop".into()}
+fn default_flow_done()->String{"collapse".into()}
 fn default_follow_cli()->bool{true}
 impl Default for AppSettings {
     fn default()->Self{Self{
@@ -64,7 +68,7 @@ impl Default for AppSettings {
             QuickPrompt{id:"status".into(),label:"Summarize status".into(),prompt:"Summarize the current project status, completed work, blockers, and the next concrete step.".into()},
             QuickPrompt{id:"handoff".into(),label:"Prepare handoff".into(),prompt:"Prepare a concise handoff with the current state, evidence, open issues, and next actions. Follow the existing project rules.".into()},
         ],
-        machine_disks:Vec::new(),machine_lock_dir:String::new(),
+        machine_disks:Vec::new(),machine_lock_dir:String::new(),flow_done:default_flow_done(),
     }}
 }
 
@@ -132,7 +136,7 @@ impl AppSettings {
             ||!one_of(&self.preferred_provider,&["claude","codex"])||!one_of(&self.close_behavior,&["stop","background"])||!one_of(&self.hierarchy_provider,&["","claude","codex"])
             ||!one_of(&self.hierarchy_project,&["","Agent App","Documentation"])||!one_of(&self.hierarchy_status,&["","idle","busy","paused"])
             ||!one_of(&self.hierarchy_view,&["tree","project"])||!one_of(&self.live_provider_filter,&["","claude","codex"])
-            ||!one_of(&self.usage_provider,&["","claude","codex"])||!one_of(&self.usage_period,&["all","today","7","30"])
+            ||!one_of(&self.usage_provider,&["","claude","codex"])||!one_of(&self.usage_period,&["all","today","7","30"])||!one_of(&self.flow_done,&["show","collapse","hide"])
             ||!(10..=24).contains(&self.terminal_font_size)||self.terminal_scrollback>10000
             ||![0,60,300,900].contains(&self.usage_refresh_seconds)||self.quick_prompts.len()>24{
             return Err("Invalid application settings".into());
