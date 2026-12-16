@@ -12,7 +12,7 @@ t=os.open('/dev/tty',os.O_RDWR)
 if sys.argv[1]=='--resume' and os.path.exists('reject-resume'):
  print('RESUME_REJECTED',flush=True)
  sys.exit(3)
-print('READY:'+json.dumps({'argv':sys.argv[1:],'cwd':os.getcwd(),'tty':os.isatty(t),'group':os.getpgrp()==os.getpid(),'term':os.environ.get('TERM')}),flush=True)
+print('READY:'+json.dumps({'argv':sys.argv[1:],'cwd':os.getcwd(),'tty':os.isatty(t),'group':os.getpgrp()==os.getpid(),'term':os.environ.get('TERM'),'cgroup':open('/proc/self/cgroup').read().strip()}),flush=True)
 buf=b''
 while True:
  data=os.read(0,4096)
@@ -392,6 +392,42 @@ fn follow_updates_adopts_the_inspected_cli_and_resumes_the_same_id() {
     let observed=ready(&mut updated,&live);
     assert_eq!(observed["argv"],serde_json::json!(["--resume",record.id]));
     updated.shutdown().unwrap();
+}
+
+#[test]
+fn scope_arguments_keep_the_process_and_cap_ram_and_swap() {
+    assert_eq!(sys::scope_args(None), ["--user","--scope","--quiet","--collect","-p","OOMPolicy=continue","--"]);
+    assert_eq!(sys::scope_args(Some(8<<30)), ["--user","--scope","--quiet","--collect","-p","OOMPolicy=continue",
+        "-p","MemoryMax=8589934592","-p","MemorySwapMax=4294967296","--"]);
+    assert!(sys::half_of_ram().is_some_and(|b| b > 0));
+}
+
+/// Needs a systemd user manager; skipped (with a note) where there is none, such as CI containers.
+#[test]
+fn an_isolated_session_runs_in_its_own_scope_with_the_same_terminal_and_stop() {
+    let Some(_) = sys::scope_runner() else { eprintln!("no systemd user manager; scope test skipped"); return; };
+    let fixture=Fixture::new();let mut manager=fixture.manager();
+    let own=fs::read_to_string("/proc/self/cgroup").unwrap();
+    for cap in [true,false] {
+        manager.set_isolation(cap);
+        let record=manager.create("Scoped",&fixture.a).unwrap();
+        let live=manager.start(&record.id).unwrap();
+        let seen=ready(&mut manager,&live);
+        assert_eq!(seen["argv"],serde_json::json!(["--session-id",live.id]));
+        assert_eq!((seen["tty"].as_bool(),seen["group"].as_bool()),(Some(true),Some(true)));
+        let cgroup=seen["cgroup"].as_str().unwrap().to_string();
+        assert!(cgroup.ends_with(".scope")&&cgroup!=own.trim(),"{cgroup}");
+        let unit=cgroup.rsplit('/').next().unwrap();
+        let shown=Command::new(sys::scope_runner().unwrap().with_file_name("systemctl"))
+            .args(["--user","show","-p","OOMPolicy,MemoryMax",unit]).output().unwrap();
+        let shown=String::from_utf8(shown.stdout).unwrap();
+        assert!(shown.contains("OOMPolicy=continue"),"{shown}");
+        let max=if cap {format!("MemoryMax={}",sys::half_of_ram().unwrap())} else {"MemoryMax=infinity".into()};
+        assert!(shown.contains(&max),"{shown}");
+        manager.write(&live.id,&live.generation,b"hello\n").unwrap();
+        output(&mut manager,&live,"ECHO:hello");
+        assert_eq!(manager.stop(&live.id,&live.generation).unwrap().status,"stopped");
+    }
 }
 
 #[test]

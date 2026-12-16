@@ -33,6 +33,10 @@ pub struct AppSettings {
     /// When the app opens, resume the sessions that were running when it closed (as Resume all would). Off by default.
     #[serde(default)]
     pub resume_on_start:bool,
+    /// Each session runs in its own systemd scope (when there is one); on: each is also limited to half of RAM, so a
+    /// tool that grows too large is stopped inside its own session before the computer runs out of memory. On by default.
+    #[serde(default="default_memory_cap")]
+    pub session_memory_cap:bool,
     pub hierarchy_provider:String,
     pub hierarchy_project:String,
     pub hierarchy_status:String,
@@ -58,10 +62,11 @@ pub struct AppSettings {
 fn default_close_behavior()->String{"stop".into()}
 fn default_flow_done()->String{"collapse".into()}
 fn default_follow_cli()->bool{true}
+fn default_memory_cap()->bool{true}
 impl Default for AppSettings {
     fn default()->Self{Self{
         theme:"dark".into(),ui_scale_percent:100,density:"comfortable".into(),default_page:"board".into(),preferred_provider:"claude".into(),
-        remember_filters:false,demo_mode:false,close_behavior:default_close_behavior(),follow_cli_updates:true,resume_on_start:false,hierarchy_provider:String::new(),hierarchy_project:"Agent App".into(),hierarchy_status:String::new(),hierarchy_view:"tree".into(),
+        remember_filters:false,demo_mode:false,close_behavior:default_close_behavior(),follow_cli_updates:true,resume_on_start:false,session_memory_cap:true,hierarchy_provider:String::new(),hierarchy_project:"Agent App".into(),hierarchy_status:String::new(),hierarchy_view:"tree".into(),
         live_provider_filter:String::new(),usage_provider:String::new(),usage_period:"all".into(),terminal_font_size:13,terminal_cursor_blink:true,
         terminal_scrollback:2000,usage_refresh_seconds:0,quick_prompts:vec![
             QuickPrompt{id:"inbox".into(),label:"Review shared inbox".into(),prompt:"Review the shared inbox and summarize new items, decisions needed, and next actions.".into()},

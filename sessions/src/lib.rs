@@ -215,6 +215,9 @@ pub struct SessionManager {
     cancel: Arc<AtomicBool>,
     running: HashMap<String, Running>,
     max_active: usize,
+    /// Where sessions start: None directly in the app's own group; Some in their own systemd scope, with an optional
+    /// memory cap in bytes (see `sys::scope_args`).
+    scope: Option<(PathBuf, Option<u64>)>,
     /// Set once `shutdown()` has committed; a later call in the same run only records what it stops itself.
     shut_down: bool,
     // Keep the lease through cleanup. It serializes app-managed writers using
@@ -359,7 +362,7 @@ impl SessionManager {
         sql(tx.execute("UPDATE sessions SET status='interrupted' WHERE status IN ('running','launching')", []))?;
         sql(tx.execute("UPDATE sessions SET status='bootstrap_unknown' WHERE status='bootstrapping'", []))?;
         sql(tx.commit())?;
-        Ok(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, shut_down: false, _lease: Some(lease) })
+        Ok(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, scope: None, shut_down: false, _lease: Some(lease) })
     }
 
     /// A second, read-mostly view of an EXISTING session store for usage reading only. It takes no instance lease,
@@ -373,12 +376,17 @@ impl SessionManager {
         let connection = sql(Connection::open_with_flags(&db_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW))?;
         sql(connection.busy_timeout(Duration::from_secs(2)))?;
-        Ok(UsageView(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, shut_down: false, _lease: None }))
+        Ok(UsageView(Self { connection, tools: HashMap::new(), cancel: Arc::new(AtomicBool::new(false)), running: HashMap::new(), max_active: MAX_ACTIVE, scope: None, shut_down: false, _lease: None }))
     }
 
     /// The window owner can cancel an in-progress bootstrap without acquiring
     /// the manager mutex. This method never clears a pending close request.
     pub fn set_cancel_flag(&mut self, flag: Arc<AtomicBool>) { self.cancel = flag; }
+    /// Start later sessions each in their own systemd scope when the user's service manager is there, so a process
+    /// killed for memory ends only itself. `cap` also limits each session to half of RAM. No effect on running ones.
+    pub fn set_isolation(&mut self, cap: bool) {
+        self.scope = sys::scope_runner().map(|runner| (runner.to_path_buf(), if cap { sys::half_of_ram() } else { None }));
+    }
     #[cfg(test)]
     fn set_max_active(&mut self, n: usize) { self.max_active = n; }
 
@@ -551,7 +559,10 @@ impl SessionManager {
         // An uncertain first launch must always recover by exact resume, never
         // make a second conversation or replay input after app/exec failure.
         sql(self.connection.execute("UPDATE sessions SET attempted=1,generation=?1,status='launching',exit_info=NULL,exit_at=NULL WHERE id=?2", params![generation,id]))?;
-        let mut command = Command::new(&tool.executable);
+        let mut command = match &self.scope {
+            Some((runner, cap)) => { let mut c = Command::new(runner); c.args(sys::scope_args(*cap)).arg(&tool.executable); c },
+            None => Command::new(&tool.executable),
+        };
         command.current_dir(&info.project_dir).env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
         match info.provider {
             Provider::Claude => {

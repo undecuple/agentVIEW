@@ -289,7 +289,10 @@ fn now_s()->i64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOC
 #[tauri::command]
 pub async fn live_start(window:tauri::WebviewWindow,state:tauri::State<'_,LiveState>,id:String)->Result<SessionInfo,String>{
     // Fails closed: waits for the workspace lock; a poisoned lock or unreadable settings mean the strict check (setting off).
-    let follow={use tauri::Manager;let ws=window.state::<super::WorkspaceState>();ws.0.as_ref().ok().and_then(|s|s.lock().ok().and_then(|s|s.settings_snapshot().ok())).is_some_and(|s|s.settings.follow_cli_updates)};
+    let saved={use tauri::Manager;let ws=window.state::<super::WorkspaceState>();ws.0.as_ref().ok().and_then(|s|s.lock().ok().and_then(|s|s.settings_snapshot().ok()))};
+    let follow=saved.as_ref().is_some_and(|s|s.settings.follow_cli_updates);
+    // Unreadable settings keep the cap on (the default).
+    let cap=saved.as_ref().is_none_or(|s|s.settings.session_memory_cap);
     // A remembered inspection is restored first when the file is unchanged (read-only; no CLI runs here).
     let _=restore_tools(&window,&state).await;
     // A tool restored from a remembered inspection is re-hashed right before it is used (off the manager lock); the
@@ -303,7 +306,7 @@ pub async fn live_start(window:tauri::WebviewWindow,state:tauri::State<'_,LiveSt
             return Err(format!("The remembered CLI changed since your Inspect ({}); inspect it again before starting",sha.err().unwrap_or_else(||"its contents differ".into())));
         }
     }
-    let sid=id.clone();let info=manager(window,&state,move|m|m.start_with(&id,follow)).await?;
+    let sid=id.clone();let info=manager(window,&state,move|m|{m.set_isolation(cap);m.start_with(&id,follow)}).await?;
     if let Ok(mut s)=STARTED.lock(){s.retain(|(i,_)|*i!=sid);s.push((sid,now_s()));}
     Ok(info)
 }
