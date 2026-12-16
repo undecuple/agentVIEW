@@ -117,3 +117,47 @@ pub fn signal_group(pid: u32, signal: i32) {
     // Only call while this manager still owns the unreaped child PID.
     unsafe { libc::kill(-(pid as i32), signal); }
 }
+
+/// Fixed places for systemd-run; never looked up on PATH.
+const SCOPE_RUNNERS: [&str; 3] = ["/run/current-system/sw/bin/systemd-run", "/usr/bin/systemd-run", "/bin/systemd-run"];
+
+/// systemd-run when the user's service manager answers, checked once per app run by starting an empty scope.
+/// Without it (no systemd, no user manager) sessions start directly, as before.
+pub fn scope_runner() -> Option<&'static std::path::Path> {
+    static RUNNER: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    RUNNER.get_or_init(|| {
+        std::env::var_os("XDG_RUNTIME_DIR")?;
+        let path = SCOPE_RUNNERS.iter().map(std::path::Path::new).find(|p| p.is_file())?;
+        let mut child = Command::new(path).args(scope_args(None)).arg("true")
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success().then(|| path.to_path_buf()),
+                Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
+                _ => { let _ = child.kill(); let _ = child.wait(); return None; },
+            }
+        }
+    }).as_deref()
+}
+
+/// Arguments that put one session in its own transient user scope. OOMPolicy=continue: when the kernel kills one
+/// process for memory, only that process ends, not the session, the other sessions or the app. With a cap, the
+/// scope may use `cap` bytes of RAM and half as much swap; a process over it is killed inside its own session
+/// before the whole machine runs out. systemd-run replaces itself with the CLI, so the PID, terminal and parent
+/// death signal stay those of the session.
+pub fn scope_args(cap: Option<u64>) -> Vec<String> {
+    let mut args: Vec<String> = ["--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue"].map(String::from).into();
+    if let Some(bytes) = cap {
+        args.extend(["-p".into(), format!("MemoryMax={bytes}"), "-p".into(), format!("MemorySwapMax={}", bytes / 2)]);
+    }
+    args.push("--".into());
+    args
+}
+
+/// Half of physical RAM, the default per-session cap.
+pub fn half_of_ram() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = text.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb * 1024 / 2)
+}

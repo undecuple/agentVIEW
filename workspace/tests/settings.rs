@@ -217,6 +217,15 @@ fn resume_on_start_is_off_by_default_and_for_settings_saved_before_it_existed(){
 }
 
 #[test]
+fn session_memory_cap_is_on_by_default_and_for_settings_saved_before_it_existed(){
+    assert!(AppSettings::default().session_memory_cap);
+    let (_temp,path,store)=fixture();
+    let mut older=serde_json::to_value(AppSettings::default()).unwrap();older.as_object_mut().unwrap().remove("session_memory_cap");
+    seed(&path,1,1,&json!({"version":1,"settings":older}).to_string());
+    let loaded=store.settings_snapshot().unwrap();assert!(loaded.recovery.is_none());assert!(loaded.settings.session_memory_cap);
+}
+
+#[test]
 fn machine_paths_are_empty_by_default_shape_checked_and_capped(){
     let d=AppSettings::default();assert!(d.machine_disks.is_empty()&&d.machine_lock_dir.is_empty());
     let (_temp,path,mut store)=fixture();

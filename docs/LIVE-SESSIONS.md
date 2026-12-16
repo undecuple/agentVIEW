@@ -110,6 +110,18 @@ Normal close/stop terminates the owned process group. Linux parent-death handlin
 covers the CLI leader on abrupt app termination; independently detached tool
 processes are outside that guarantee. External Zellij sessions are not adopted.
 
+Memory: where a systemd user manager answers (checked once per app run by starting an
+empty scope), each session starts in its own transient scope through `systemd-run
+--user --scope` with `OOMPolicy=continue`. When the system kills one process for lack of
+memory, only that process ends; the app, its session and the other sessions keep
+running. Before this, one killed tool in any session could stop the app's whole group
+when the launcher set `OOMPolicy=stop`. "Limit each session to half of the memory"
+(Settings, on by default) also sets `MemoryMax` to half of RAM and `MemorySwapMax` to a
+quarter, so a tool that grows too large is killed inside its own session. systemd-run
+replaces itself with the CLI, so the PID, terminal, process group and parent-death
+signal are unchanged. Without systemd, sessions start directly as before. The setting
+applies to sessions started or resumed after it changes.
+
 
 ## Verification and demo
 
