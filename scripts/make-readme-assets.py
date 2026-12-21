@@ -195,51 +195,60 @@ def icon(art, x, y, scale=1):
 
 
 def banner(social=False):
-    h = 640 if social else 320
+    if not social:
+        return readme_banner()
+    h = 640
     art = Art(1280, h, "agentVIEW — local Linux agent workspace")
     art.frame(16, 16, 1248, h - 32, RULE)
     art.frame(24, 24, 1232, h - 48, RULE)
     art.text("LOCAL // LINUX WORKSPACE", 64, 58, 2, MUTED)
-    y = 176 if social else 108
-    if social:
-        art.text("agentVIEW", 70, y + 6, 14, RULE, True)
-    else:
-        art.text("agent", 70, y + 6, 12, RULE, True)
-    art.text("agent", 64, y, 14 if social else 12, WHITE)
-    if social:
-        art.text("VIEW", 484, y, 14, PINK)
-    else:
-        # README banner only: VIEW opens into a pixel eye, which blinks twice and turns back into VIEW.
-        art.begin("view")
-        art.text("VIEW", 430, y + 6, 12, RULE, True)
-        art.text("VIEW", 424, y, 12, PINK)
-        art.end()
-        open_eye = ["......############......", "....##............##....", "..##....MMMMMMMM....##..", "##....MMMWWMMMMMMM....##",
-                    "..##....MMMMMMMM....##..", "....##............##....", "......############......"]
-        open_eye = [row.ljust(24, ".")[:24] for row in open_eye]
-        half = ["", "", "....################....", "##....MMMWWMMMMMMM....##", "....################....", "", ""]
-        half = [row.ljust(24, ".")[:24] if row else "." * 24 for row in half]
-        closed = ["." * 24] * 3 + ["#" * 24] + ["." * 24] * 3
-        mid = ["", "....################....", "..##....MMMMMMMM....##..", "##....MMMWWMMMMMMM....##", "..##....MMMMMMMM....##..", "....################....", ""]
-        mid = [row.ljust(24, ".")[:24] if row else "." * 24 for row in mid]
-        for name, rows in (("eye-open", open_eye), ("eye-mid", mid), ("eye-half", half), ("eye-closed", closed)):
-            art.eye(424, y, 12, rows, name)
-        # Soft crossfades: opacity ramps linearly between neighbouring key times, so two equal consecutive entries are a hold.
-        blink = lambda t0: [(t0, "eye-open"), (t0 + .018, "eye-mid"), (t0 + .036, "eye-half"), (t0 + .054, "eye-closed"),
-                            (t0 + .072, "eye-half"), (t0 + .09, "eye-mid"), (t0 + .108, "eye-open")]
-        steps = [(0, "view"), (.38, "view"), (.46, "eye-open")] + blink(.56) + blink(.7) + [(.88, "eye-open"), (.96, "view"), (1, "view")]
-        art.animation = (10, steps)
+    y = 176
+    art.text("agentVIEW", 70, y + 6, 14, RULE, True)
+    art.text("agent", 64, y, 14, WHITE)
+    art.text("VIEW", 484, y, 14, PINK)
     icon(art, 1020, y - 4, 1)
-    art.text("AGENTS. IN VIEW.", 64, y + (144 if social else 128), 3, MINT)
-    if social:
-        art.rect(64, 414, 1152, 2, RULE)
-        art.rect(64, 420, 1152, 2, RULE)
-        art.rect(64, 416, 1152, 4, RULE, True)
-        labels = [("INTAKE", "COORDINATORS", "SUBAGENTS"), (PINK, MINT, WHITE)]
-        for x, label, color in zip([64, 442, 928], *labels):
-            art.rect(x, 468, 8, 8, color)
-            art.text(label, x + 24, 464, 2, color)
-        art.text("HIERARCHY / CONVERSATIONS / DOCUMENTS", 64, 548, 2, MUTED)
+    art.text("AGENTS. IN VIEW.", 64, y + 144, 3, MINT)
+    art.rect(64, 414, 1152, 2, RULE)
+    art.rect(64, 420, 1152, 2, RULE)
+    art.rect(64, 416, 1152, 4, RULE, True)
+    labels = [("INTAKE", "COORDINATORS", "SUBAGENTS"), (PINK, MINT, WHITE)]
+    for x, label, color in zip([64, 442, 928], *labels):
+        art.rect(x, 468, 8, 8, color)
+        art.text(label, x + 24, 464, 2, color)
+    art.text("HIERARCHY / CONVERSATIONS / DOCUMENTS", 64, 548, 2, MUTED)
+    return art
+
+
+def readme_banner():
+    """The README banner, made to stay readable when the profile README shows it about 330 px wide (0.26x).
+
+    Solid letters only (no dither, no 1-pixel strokes). The name is 98 px tall in the file and the two text
+    lines are 28 px, so at 0.26x they are about 25 px and 7 px. One 4-pixel frame instead of double 2-pixel rules.
+    """
+    art = Art(1280, 320, "agentVIEW — local Linux agent workspace")
+    art.frame(16, 16, 1248, 288, RULE, 4)
+    scale = 14  # name: 7 rows x 14 = 98 px; the g descender adds 28
+    art.text("LOCAL LINUX AGENT WORKSPACE", 64, 44, 4, MUTED)
+    y = 98
+    art.text("agent", 64, y, scale, WHITE)
+    # VIEW opens into a pixel eye, which blinks twice and turns back into VIEW. 24 eye columns match four letters.
+    vx = 64 + 5 * 6 * scale
+    art.begin("view")
+    art.text("VIEW", vx, y, scale, PINK)
+    art.end()
+    open_eye = ["......############......", "....##............##....", "..##....MMMMMMMM....##..", "##....MMMWWMMMMMMM....##",
+                "..##....MMMMMMMM....##..", "....##............##....", "......############......"]
+    half = ["." * 24, "." * 24, "....################....", "##....MMMWWMMMMMMM....##", "....################....", "." * 24, "." * 24]
+    closed = ["." * 24] * 3 + ["#" * 24] + ["." * 24] * 3
+    mid = ["." * 24, "....################....", "..##....MMMMMMMM....##..", "##....MMMWWMMMMMMM....##", "..##....MMMMMMMM....##..", "....################....", "." * 24]
+    for name, rows in (("eye-open", open_eye), ("eye-mid", mid), ("eye-half", half), ("eye-closed", closed)):
+        art.eye(vx, y, scale, rows, name)
+    blink = lambda t0: [(t0, "eye-open"), (t0 + .018, "eye-mid"), (t0 + .036, "eye-half"), (t0 + .054, "eye-closed"),
+                        (t0 + .072, "eye-half"), (t0 + .09, "eye-mid"), (t0 + .108, "eye-open")]
+    steps = [(0, "view"), (.38, "view"), (.46, "eye-open")] + blink(.56) + blink(.7) + [(.88, "eye-open"), (.96, "view"), (1, "view")]
+    art.animation = (10, steps)
+    icon(art, 1110, 100, 1)
+    art.text("AGENTS. IN VIEW.", 64, 248, 4, MINT)
     return art
 
 
