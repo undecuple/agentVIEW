@@ -1,0 +1,19 @@
+[package]
+name = "agent-app-headless"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "Proof of concept: agentVIEW sessions without a window, driven by an agent, every action approved by a person"
+
+[[bin]]
+name = "agentview-headless"
+path = "src/main.rs"
+
+[dependencies]
+agent-app-sessions = { path = "../sessions" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
