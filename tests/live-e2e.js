@@ -266,9 +266,16 @@
     }
     $('usage-provider').value='codex';$('usage-provider').dispatchEvent(new Event('change'));
     assert($('usage-agents').querySelectorAll('[data-session]').length===1&&$('usage-providers').children.length===1,'usage provider filter stays scoped');
-    $('usage-period').value='today';$('usage-period').dispatchEvent(new Event('change'));
-    assert($('usage-providers').querySelector('strong').textContent==='75','today filter uses UTC daily usage');
-    assert($('usage-days').rows.length===1&&$('usage-days').rows[0].cells[5].dataset.value==='75','daily table renders the selected cumulative difference');
+    // "Today" is the app's UTC day when the filter renders (ui/usage.js). The fixture wrote its days from its own UTC
+    // date, so a run that crosses 00:00 UTC in between has no usage for the app's today; expect what the app shows then.
+    {const appToday=(()=>{const t=new Date();t.setUTCHours(0,0,0,0);return t.toISOString().slice(0,10);})();
+     $('usage-period').value='today';$('usage-period').dispatchEvent(new Event('change'));
+     const todays=x.daily.find(d=>d.date===appToday);
+     assert(!todays||todays.totals.total_tokens===75,'the fixture day that is today has the measured difference');
+     assert($('usage-providers').querySelector('strong').textContent===(todays?'75':'Unavailable'),'today filter uses the app\'s UTC day '+appToday);
+     assert(todays?$('usage-days').rows.length===1&&$('usage-days').rows[0].cells[5].dataset.value==='75'
+                  :$('usage-days').rows.length===1&&$('usage-days').textContent.includes('No reported daily measurements'),
+            'daily table renders the selected cumulative difference, or none after 00:00 UTC');}
     $('usage-provider').value='';$('usage-provider').dispatchEvent(new Event('change'));
     $('usage-period').value='all';$('usage-period').dispatchEvent(new Event('change'));
     assert($('usage-help').title.includes('never estimated')&&$('usage-help').title.includes('no credential or billing request')&&!$('usage').textContent.includes('SYNTHETIC_CONTENT_MUST_NOT_PERSIST'),'usage does not expose content or estimate plan limits');
