@@ -49,10 +49,11 @@ One connection behind a mutex. Opened without following symlinks, with a 5 s bus
 |---|---|
 | `sessions` | up to 64 registered sessions: label, folder, executable identity, provider, provider session id, status, Remote Control flag, exit status and time |
 | `usage_sources` | binds a Codex session to its record file |
-| `usage_readings` | numeric counters per session for the conversation it follows now, with source identity and a status such as `ok`, `partial`, `identity_mismatch`, `counter_reset` or `too_large` |
+| `usage_readings` | numeric counters per session for the conversation it follows now, with source identity and a status such as `ok`, `partial`, `identity_mismatch`, `counter_reset`, `catching_up` or `too_large` |
 | `reviewed_tools` | the remembered CLI inspection per provider (path, version, identity, SHA-256, flags) |
 | `session_follows` | each switch of a Claude session's saved conversation (old ID, new ID, time, how), undo included |
 | `usage_history` | readings of conversations a session followed before, keyed by session and native conversation ID; still counted in totals; added with `CREATE TABLE IF NOT EXISTS` (older versions ignore it) |
+| `usage_cursors` | where an incremental read of each log stopped (file identity, byte offset, unfinished last line, running figures, never content), so a long log is read across refreshes; added with `CREATE TABLE IF NOT EXISTS`, and a version without it rereads in full |
 
 ## Files the app writes
 

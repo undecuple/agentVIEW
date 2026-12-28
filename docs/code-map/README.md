@@ -12,7 +12,7 @@ A guide for people changing agentVIEW. Every number here was counted from the co
 
 ## Crates
 
-The workspace has four Rust crates (`Cargo.toml`, resolver 2) plus a Python reference viewer.
+The workspace has five Rust crates (`Cargo.toml`, resolver 2) plus a Python reference viewer.
 
 ```mermaid
 flowchart LR
@@ -29,6 +29,7 @@ flowchart LR
 | `sessions` | Claude Code and Codex CLI sessions in a pseudo-terminal, kept in SQLite, plus usage reading and activity. No workspace dependencies. Linux only. | `SessionManager`, `UsageView`, `Activity`, `Probe` and `TailCache` (lock relief, byte-offset log tails), limits `MAX_SESSIONS` 64, `MAX_ACTIVE` 30, `RING_BYTES` 256 KiB |
 | `workspace` | The app's own SQLite store (settings, notes, webhooks, time totals, and the demo roster, messages and review labels that no command reads any more; their tables are kept) and the static assets plus content-security policy of the workspace window. | `Store`, `asset()`, `CSP`, `trusted_window()`, `notes`, `reviews`, `settings` |
 | `src-tauri` | The Tauri shell: registers the 77 commands and the two URI schemes, creates windows, wires the other crates together. | `main.rs`, `live.rs`, `settings.rs`, `notes.rs`, `bundle.rs`, `claude_config.rs`, `gitview.rs`, `rclone.rs`, `notify.rs`, `timelog.rs`, `hooksignal.rs`, `attention.rs`, `background.rs`, `tasks.rs`, `limits.rs`, `machine.rs`, `projwrite.rs`, `claude_settings.rs`, `claude_memory.rs` |
+| `headless` | Proof of concept: the session manager without a window, driven by an agent over a local socket, with every change approved by a person on a second socket. Depends on `sessions`. See [headless/README.md](../../headless/README.md). | `agentview-headless serve`, `agent`, `review`, `shutdown`; `agent.sock`, `approve.sock` |
 
 ## Trust boundary
 
